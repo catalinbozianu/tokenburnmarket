@@ -221,20 +221,24 @@ describe("installSnippet", () => {
     const printed = installSnippet({ ...context, platform: "darwin", env: {
       CODEX_HOME: "~/Codex & archive,~/other",
       PI_CODING_AGENT_DIR: "~/pi",
+      T3CODE_HOME: "~/custom t3",
       OPENAI_API_KEY: "must-not-be-persisted",
     } }).join("\n");
     expect(printed).toContain("<key>CODEX_HOME</key><string>/home/dev/Codex &amp; archive,/home/dev/other</string>");
     expect(printed).toContain("<key>PI_AGENT_DIR</key><string>/home/dev/pi/sessions</string>");
+    expect(printed).toContain("<key>T3CODE_HOME</key><string>/home/dev/custom t3</string>");
     expect(printed).not.toContain("must-not-be-persisted");
   });
 
   it("quotes custom directories in systemd environment values", () => {
     const printed = installSnippet({ ...context, platform: "linux", env: {
       CODEX_HOME: '/data/50% "archive"',
+      ANTIGRAVITY_DATA_DIR: "~/agy-a, ~/agy-b/conversations",
       CURSOR_API_KEY: "must-not-be-persisted",
     } }).join("\n");
     expect(printed).toContain('Environment="CODEX_HOME=/data/50%% \\"archive\\""');
     expect(printed).not.toContain("must-not-be-persisted");
+    expect(printed).toContain('Environment="ANTIGRAVITY_DATA_DIR=/home/dev/agy-a,/home/dev/agy-b/conversations"');
   });
 
   it("keeps the update switches the service would otherwise lose", () => {

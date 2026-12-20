@@ -97,6 +97,15 @@ export default async function SettingsPage() {
         its next request and keeps the usage it already sent. Connecting it again makes a new
         device.
       </p>
+      {active.length > 0 ? (
+        <p className="mt-3 max-w-[52ch] text-[0.95rem] text-muted">
+          New scores require collector 0.6.0 or later and runtime or provider evidence.{" "}
+          <Link className="underline decoration-border-strong hover:text-foreground" href="/docs/setup#update">
+            Update the collector
+          </Link>
+          {" "}on each connected computer.
+        </p>
+      ) : null}
       {devices.length > 1 ? (
         <p className="mt-3 max-w-[52ch] text-[0.95rem] text-muted">
           Connected one machine more than once? Set its devices to the same machine. Each day then

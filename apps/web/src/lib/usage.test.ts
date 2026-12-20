@@ -17,6 +17,7 @@ const row = (overrides: Partial<UsageRow> = {}): UsageRow => ({
   outputTokens: 40,
   reasoningTokens: 0,
   trustLevel: "verified",
+  measurement: "legacy",
   ...overrides,
 });
 
@@ -32,6 +33,18 @@ describe("dayRange", () => {
 
 describe("summarizeUsage", () => {
   const days = dayRange(new Date("2026-08-17T12:00:00.000Z"), 3);
+
+  it("distinguishes local and independent evidence without including held rows", () => {
+    const summary = summarizeUsage([
+      row(), row({ measurement: "runtime" }), row({ measurement: "runtime" }),
+      row({ measurement: "provider", costUsd: 1 }), row({ measurement: "provider", trustLevel: "quarantined" }),
+    ], days);
+    expect(summary.byMeasurement).toEqual([
+      { source: "provider", costUsd: 1, tokens: 1040 },
+      { source: "runtime", costUsd: 5, tokens: 2080 },
+      { source: "legacy", costUsd: 2.5, tokens: 1040 },
+    ]);
+  });
 
   it("fills days with no usage so the sparkline keeps its shape", () => {
     const summary = summarizeUsage([row()], days);

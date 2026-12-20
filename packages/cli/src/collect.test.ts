@@ -324,7 +324,7 @@ describe("readUsageAggregates", () => {
 
 describe("ccusageCommand", () => {
   it("uses the tested ccusage version unless TBM_CCUSAGE points at an install", () => {
-    expect(ccusageCommand({})).toEqual(["npx", "-y", "ccusage@20.0.41"]);
+    expect(ccusageCommand({})).toEqual(["npx", "-y", "ccusage@20.1.4"]);
     expect(ccusageCommand({ TBM_CCUSAGE: "bun x ccusage" })).toEqual(["bun", "x", "ccusage"]);
   });
 });

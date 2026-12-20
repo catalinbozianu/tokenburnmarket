@@ -6,7 +6,7 @@
   would be reviewing rows someone else already cleared, and the queue is a
   handful of rows on a good day.
 */
-import { and, asc, desc, eq, or, sql, type SQLWrapper } from "drizzle-orm";
+import { and, asc, desc, eq, not, or, sql, type SQLWrapper } from "drizzle-orm";
 import { db } from "@/db";
 import {
   builders,
@@ -16,6 +16,7 @@ import {
   usageDays,
   type UsageReason,
 } from "@/db/schema";
+import { confirmedSynthetic } from "./sync-store";
 import type { ReviewDecision } from "./admin-review";
 
 /** How many Quarantined rows one page of the queue holds. */
@@ -89,7 +90,7 @@ export async function quarantineQueue(limit = QUEUE_LIMIT): Promise<QuarantineGr
     .from(usageDays)
     .innerJoin(builders, eq(builders.id, usageDays.builderId))
     .innerJoin(devices, eq(devices.id, usageDays.deviceId))
-    .where(eq(usageDays.trustLevel, "quarantined"))
+    .where(and(eq(usageDays.trustLevel, "quarantined"), not(confirmedSynthetic)))
     .orderBy(desc(usageDays.day), asc(builders.handle), asc(usageDays.provider))
     .limit(limit);
 

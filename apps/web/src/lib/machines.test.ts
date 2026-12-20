@@ -1,6 +1,6 @@
 import { MAX_RECEIPTS_PER_DAY } from "@tokenburnmarket/core";
 import { describe, expect, it } from "vitest";
-import { supersedes, type UsageFigures } from "./machines";
+import { checkedVerdict, machineVerdicts, supersedes, type MachineRow, type UsageFigures } from "./machines";
 
 function figures(overrides: Partial<UsageFigures> = {}): UsageFigures {
   return {
@@ -39,5 +39,33 @@ describe("supersedes", () => {
 
   it("does not take a drop to under half as a correction", () => {
     expect(supersedes(figures({ cachedInputTokens: 40_000 }), figures())).toBe(false);
+  });
+});
+
+describe("measurement across grouped devices", () => {
+  const now = new Date("2026-12-20T12:00:00Z");
+  const original: MachineRow = {
+    ...figures(), provider: "claude", model: "claude-opus-5", day: "2026-12-19", measurement: "legacy",
+    deviceId: "a", checkedAt: now, trustLevel: "verified", duplicateOfDeviceId: null, quarantineReasons: [],
+  };
+
+  it("keeps historical usage when a sibling reports a runtime subset in either order", () => {
+    for (const offset of [-1000, 1000]) {
+      const next: MachineRow = {
+        ...original, deviceId: "b", measurement: "runtime", checkedAt: new Date(now.getTime() + offset),
+        cachedInputTokens: 80000, costUsd: 4,
+      };
+      expect(machineVerdicts([next, original], new Set(["a", "b"]), now)).toEqual([
+        expect.objectContaining({ deviceId: "b", duplicateOfDeviceId: "a" }),
+      ]);
+    }
+  });
+
+  it("keeps a measured subset verified when restored from a duplicate", () => {
+    const subset = { ...original, outputTokens: 3 };
+    expect(checkedVerdict(subset, now).trustLevel).toBe("reported");
+    expect(checkedVerdict({ ...subset, measurement: "runtime" }, now).trustLevel).toBe("verified");
+    expect(checkedVerdict({ ...subset, measurement: "provider" }, now).trustLevel).toBe("verified");
+    expect(checkedVerdict({ ...subset, measurement: "runtime", inputTokens: -1 }, now).trustLevel).toBe("quarantined");
   });
 });

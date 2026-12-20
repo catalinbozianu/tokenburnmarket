@@ -6,16 +6,31 @@
   decision is read per row, and machine verdicts land on the rows they name.
   Runs against DATABASE_URL when there is one and skips itself when there is not.
 */
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { and, eq, sql } from "drizzle-orm";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import type { SyncDay, SyncPayload } from "@tokenburnmarket/core";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { generateDeviceKeyPair, createSignedSync, SYNC_TRIGGER_HEADER, type SyncDay, type SyncPayload } from "@tokenburnmarket/core";
 import { db } from "@/db";
-import { builderDays, builders, devices, quarantineReviews, usageDays } from "@/db/schema";
+import { builderDays, builders, devices, quarantineReviews, runtimeTurns, usageDays } from "@/db/schema";
 import { drizzleResolutionStore } from "./resolution-store";
 import { devicesWithUsage } from "./device-queries";
 import { applySync, regroupMachines, restoreRetiredQuarantines, rollupBuilderDays } from "./sync";
-import { drizzleSyncStore } from "./sync-store";
+import { drizzleSyncStore as measuredStore } from "./sync-store";
+import { priceUsage, PRICE_VERSION } from "./usage-pricing";
+import { issueDeviceToken } from "./device-auth";
+import { POST } from "@/app/api/sync/route";
+
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
+
+// Historical fixtures exercise dedupe, Admin decisions and rollups separately
+// from the live measurement path, covered below against the same database.
+const drizzleSyncStore: typeof measuredStore = {
+  ...measuredStore,
+  async measure(rows) {
+    return new Map(rows.map((row) => [row, { row: { ...row, measurement: "legacy" as const, priceVersion: null } }]));
+  },
+};
 
 /** .env.local is where a developer keeps the dev database; vitest does not read it. */
 function databaseUrl(): string | undefined {
@@ -296,6 +311,7 @@ describe.skipIf(!connected)("the Drizzle Sync store", () => {
     });
 
     await drizzleSyncStore.putUsageRows([{
+      measurement: "legacy", priceVersion: null,
       deviceId: device(0).id, builderId, day: OLD, provider: "claude", model: "claude-opus-5",
       inputTokens: 1, cachedInputTokens: 1, cacheWriteTokens: 1, outputTokens: 1, reasoningTokens: 0, costUsd: 99,
       trustLevel: "verified", quarantineReasons: [], receiptCount: 1, receiptFingerprint: null,
@@ -337,5 +353,113 @@ describe.skipIf(!connected)("the Drizzle Sync store", () => {
       .set({ trustLevel: "quarantined" })
       .where(and(eq(usageDays.deviceId, device(0).id), eq(usageDays.day, OLD)));
     expect(await drizzleSyncStore.buildersWithStaleQuarantinedDays(builderId)).toEqual([]);
+  });
+});
+
+describe.skipIf(!connected)("production measurement and storage", () => {
+  const identities: string[] = [];
+  function observed(overrides: Partial<SyncDay> = {}): SyncDay {
+    const hash = randomBytes(32).toString("hex");
+    identities.push(hash);
+    return day({ ...overrides, turns: [{ hash, inputTokens: 100, cachedInputTokens: 100000,
+      cacheWriteTokens: 10000, outputTokens: 500, reasoningTokens: 0 }] });
+  }
+  beforeEach(cleanup);
+  afterAll(async () => {
+    await cleanup();
+    if (identities.length) await db.delete(runtimeTurns).where(inArray(runtimeTurns.hash, identities));
+  });
+
+  it("uses the signed route, refuses a v1 downgrade and stores only confirmed counters at server prices", async () => {
+    const { builderId, device } = await seed();
+    const keys = await generateDeviceKeyPair();
+    const { id } = device(0);
+    await db.update(devices).set({ publicKey: keys.publicKey }).where(eq(devices.id, id));
+    vi.stubEnv("AUTH_SECRET", "test-only-signing-secret-for-the-route");
+    vi.stubEnv("TBM_PROVIDER_BINDINGS", "");
+    try {
+      const token = await issueDeviceToken(id);
+      const utcDay = new Date().toISOString().slice(0, 10);
+      const row = observed({ day: utcDay, costUsd: 999999 });
+      const plain = { ...row, turns: undefined, costUsd: 4 };
+      const send = async (version: 1 | 2, rows: SyncDay[], tamper = false) => {
+        const signed = await createSignedSync(keys.privateKey, { version, deviceId: id, sentAt: new Date().toISOString(), days: rows });
+        if (tamper) signed.payload.days[0]!.costUsd++;
+        return POST(new Request("https://example.test/api/sync", {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, [SYNC_TRIGGER_HEADER]: "manual" },
+          body: JSON.stringify(signed),
+        }));
+      };
+      expect((await send(1, [plain])).status).toBe(426);
+      expect((await send(2, [{ ...row }], true)).status).toBe(401);
+      const unsupported = await send(2, [plain]);
+      expect((await unsupported.json()).days[0]).toMatchObject({ costUsd: 0, reasons: [{ code: "evidence_required" }] });
+      expect(await usageRow(id, utcDay)).toBeUndefined();
+      const [contact] = await db.select().from(devices).where(eq(devices.id, id));
+      expect(contact?.lastSyncAt).toBeInstanceOf(Date);
+      expect(contact?.lastSyncedDay).toBeNull();
+      const price = priceUsage({ ...row, ...row.turns![0]! });
+      for (let i = 0; i < 2; i++) {
+        const result = await send(2, [row]);
+        expect(result.status).toBe(200);
+        expect((await result.json()).days[0]).toMatchObject({ measurement: "runtime", trustLevel: "verified", costUsd: price });
+      }
+      expect(await usageRow(id, utcDay)).toMatchObject({
+        measurement: "runtime", priceVersion: PRICE_VERSION, costUsd: price, inputTokens: 100, outputTokens: 500,
+      });
+      expect(await rolledCost(builderId, utcDay)).toBe(price);
+      const edited = { ...row, turns: [{ ...row.turns![0]!, inputTokens: 101 }] };
+      expect((await (await send(2, [edited])).json()).days[0].reasons[0].code).toBe("turn_conflict");
+      await send(2, [plain]);
+      expect(await rolledCost(builderId, utcDay)).toBe(price);
+      // A late refusal from a concurrent request cannot reset a successful cursor.
+      await measuredStore.advanceWatermark(id, null, NOW);
+      const [latest] = await db.select().from(devices).where(eq(devices.id, id));
+      expect(latest?.lastSyncedDay).toBe(utcDay);
+      expect(latest?.lastSyncAt!.getTime()).toBeGreaterThanOrEqual(contact!.lastSyncAt!.getTime());
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("checks the receipt stream against full history while pricing just the observed subset", async () => {
+    const { device, builderId } = await seed();
+    const a = device(0);
+    const row = observed({ receipts: stream(800) });
+    const answer = await applySync(measuredStore, a, { ...payload(a.id, [row]), version: 2 }, NOW);
+    expect(answer.days[0]).toMatchObject({ measurement: "runtime", trustLevel: "verified", reasons: [] });
+    expect(await usageRow(a.id, DAY)).toMatchObject({ outputTokens: 500, receiptCount: 800, trustLevel: "verified" });
+    expect(await rolledCost(builderId, DAY)).toBe(priceUsage({ ...row, ...row.turns![0]! }));
+  });
+
+  it("allows only one concurrent claimant even on different accounts", async () => {
+    const { device } = await seed();
+    const [b] = await db.insert(builders).values({ handle: PREFIX + "z", githubId: PREFIX + "z" }).returning();
+    const [d] = await db.insert(devices).values({ builderId: b!.id, publicKey: PREFIX + "z", name: "z" }).returning();
+    const row = observed();
+    const uploads = [device(0), { id: d!.id, builderId: b!.id, watermarkDay: null }];
+    const results = await Promise.all(uploads.map((u) =>
+      applySync(measuredStore, u, { ...payload(u.id, [row]), version: 2 }, NOW)));
+    expect(results.map((r) => r.days[0]!.trustLevel).sort()).toEqual(["quarantined", "verified"]);
+    const costs = await Promise.all(uploads.map((u) => rolledCost(u.builderId, DAY)));
+    expect(costs.filter((c) => c !== undefined)).toEqual([priceUsage({ ...row, ...row.turns![0]! })]);
+  });
+
+  it("keeps historical credit, protects provider verdicts and separates a missing signal from cheating", async () => {
+    const { device, builderId } = await seed();
+    const a = device(0);
+    const previous = day({ day: "2019-04-15", costUsd: 1.25 });
+    await applySync(drizzleSyncStore, a, payload(a.id, [previous]), NOW);
+    const sync = (row: SyncDay) => applySync(measuredStore, a, { ...payload(a.id, [row]), version: 2 }, NOW);
+    await sync(observed({ day: previous.day }));
+    expect(await usageRow(a.id, previous.day)).toMatchObject({ measurement: "legacy", costUsd: 1.25 });
+    const row = observed();
+    await sync(row);
+    await db.update(usageDays).set({ measurement: "provider" }).where(and(eq(usageDays.deviceId, a.id), eq(usageDays.day, DAY)));
+    const richer = observed();
+    richer.turns![0]!.outputTokens++;
+    const kept = await sync(richer);
+    expect(kept.days[0]?.measurement).toBe("provider");
+    expect(await rolledCost(builderId, DAY)).toBe(priceUsage({ ...row, ...row.turns![0]! }));
+    expect(await measuredStore.quarantinedUsage(builderId)).toHaveLength(0);
   });
 });

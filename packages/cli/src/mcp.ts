@@ -293,6 +293,8 @@ export function createMcpServer(dependencies: McpDependencies = {}): McpServer {
         row("today", stats.usage.today),
         row("week", stats.usage.week),
         row("month", stats.usage.month),
+        ...(stats.usage.month.byMeasurement ?? []).map((group) =>
+          `  month   ${group.source} ${usd(group.costUsd)}  ${tokens(group.tokens)} tokens`),
         stats.trust.length > 0
           ? `  trust   ${stats.trust.map((t) => `${t.provider} ${t.level}`).join(", ")}`
           : "  trust   nothing synced yet",

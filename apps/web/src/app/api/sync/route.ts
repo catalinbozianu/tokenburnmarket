@@ -12,6 +12,7 @@
   trigger and are treated as automatic.
 */
 import {
+  SYNC_PAYLOAD_VERSION,
   SYNC_SLOT_TIMES,
   SYNC_TRIGGER_HEADER,
   inSyncWindow,
@@ -69,6 +70,13 @@ export async function POST(request: Request) {
     return Response.json({ error: "stale_payload" }, { status: 400 });
   }
 
+  if (verified.payload.version !== SYNC_PAYLOAD_VERSION) {
+    return Response.json({
+      error: "collector_upgrade_required",
+      message: "Scoring now requires runtime or provider evidence. Run npm install -g tokenburnmarket@latest and sync again.",
+    }, { status: 426 });
+  }
+
   const result = await applySync(
     drizzleSyncStore,
     {
@@ -84,8 +92,10 @@ export async function POST(request: Request) {
   // sync they just watched finish is what it shows. Boards are cached for a
   // whole slot and only change when Syncs land, so they are marked stale here
   // too: Syncs arrive in bursts a few times a day, which keeps the purges rare.
-  revalidatePath(`/@${auth.handle}`);
-  revalidateTag("leaderboard", "max");
+  if (result.days.some((row) => row.trustLevel !== "quarantined")) {
+    revalidatePath(`/@${auth.handle}`);
+    revalidateTag("leaderboard", "max");
+  }
 
   return Response.json(result, { status: 200 });
 }

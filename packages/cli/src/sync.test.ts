@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { verifySyncBody } from "@tokenburnmarket/core";
 import { generateDeviceKeyPair } from "@tokenburnmarket/core/signing";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { UsageAggregate } from "./ccusage";
@@ -165,15 +166,15 @@ describe("scheduled syncs", () => {
 });
 
 describe("what a sync records", () => {
-  it("sends the whole requested window without a history flag", async () => {
+  it("does not upload expired identifiers even when an older start is requested", async () => {
     const { path } = freshConfig({ lastSyncedDay: "2026-08-22" });
     const server = acceptingServer();
     const requests: { payload: { reviewHistory?: boolean; days: { day: string }[] } }[] = [];
     const code = await sync({
       configPath: path, now: () => NOW, env: ENV, home: tmpdir(), sinceDays: 30,
       readUsage: async (options) => {
-        expect(options?.since).toBe("2026-07-23");
-        return [{ ...ONE_DAY[0]!, day: "2026-07-24" }];
+        expect(options?.since).toBe("2026-08-16");
+        return [{ ...ONE_DAY[0]!, day: "2026-07-24" }, ...ONE_DAY];
       },
       fetch: async (input, init) => {
         requests.push(JSON.parse(String(init?.body)));
@@ -182,11 +183,11 @@ describe("what a sync records", () => {
       log: () => {},
     });
     expect(code).toBe(0);
-    expect(requests[0]!.payload).toMatchObject({ days: [{ day: "2026-07-24" }] });
+    expect(requests[0]!.payload).toMatchObject({ version: 2, days: [{ day: "2026-08-22" }] });
     expect(requests[0]!.payload).not.toHaveProperty("reviewHistory");
   });
 
-  it("reads every day on the machine with --all", async () => {
+  it("keeps --all uploads within replay protection", async () => {
     const { path } = freshConfig({ lastSyncedDay: "2026-08-22" });
     const server = acceptingServer();
     const asked: (string | undefined)[] = [];
@@ -200,8 +201,8 @@ describe("what a sync records", () => {
       fetch: server.fetch,
       log: (line) => lines.push(line),
     })).toBe(0);
-    expect(asked).toEqual([undefined]);
-    expect(lines).toContain("The server adds missing days. A day it already has changes only if this machine still has all its messages or reports more tokens.");
+    expect(asked).toEqual(["2026-08-16"]);
+    expect(lines).toContain("Only usage since 2026-08-16 UTC is eligible for new scoring. Earlier history is preserved.");
   });
 
   it("stores when it synced alongside the watermark", async () => {
@@ -243,7 +244,7 @@ describe("what a sync records", () => {
     expect(lines.some((line) => line.startsWith("  2026-08-22 claude runaway:"))).toBe(true);
   });
 
-  it("reaches back as far as --since asks once the device has synced", async () => {
+  it("keeps --since within receipt retention once the device has synced", async () => {
     const { path } = freshConfig({ lastSyncedDay: "2026-08-22" });
     const server = acceptingServer();
     const asked: (string | undefined)[] = [];
@@ -262,7 +263,7 @@ describe("what a sync records", () => {
       log: () => {},
     });
 
-    expect(asked).toEqual(["2026-04-24"]);
+    expect(asked).toEqual(["2026-08-16"]);
   });
 
   it("records nothing on a dry run", async () => {
@@ -441,5 +442,59 @@ describe("paging", () => {
     }));
 
     expect(pageDays(rows, Number.POSITIVE_INFINITY).map((page) => page.length)).toEqual([400, 1]);
+  });
+});
+
+describe("runtime sync", () => {
+  const turn = { hash: "d".repeat(64), inputTokens: 100, cachedInputTokens: 0,
+    cacheWriteTokens: 0, outputTokens: 50, reasoningTokens: 0 };
+  const key = "2026-08-22 claude claude-sonnet-5";
+
+  it("uploads a signed observation only for matching history and prints the server value", async () => {
+    const { path } = freshConfig();
+    const lines: string[] = [];
+    const result = await sync({
+      configPath: path, now: () => NOW, env: ENV, home: tmpdir(),
+      collectUsage: async () => ({
+        aggregates: ONE_DAY, receipts: new Map([[key, new Set(["a".repeat(64)])]]),
+      }),
+      readTurns: () => new Map([[key, [turn]], ["2026-08-21 claude claude-sonnet-5", [{ ...turn, hash: "e".repeat(64) }]]]),
+      fetch: async (_url, init) => {
+        const signed = JSON.parse(String(init?.body));
+        const verified = await verifySyncBody(keys.publicKey, signed);
+        expect(verified.ok).toBe(true);
+        expect(signed.payload.version).toBe(2);
+        expect(signed.payload.days).toEqual([{ ...ONE_DAY[0], receipts: ["a".repeat(64)], turns: [turn] }]);
+        return Response.json({ days: [{ ...ONE_DAY[0], costUsd: 0.53, trustLevel: "verified", measurement: "runtime", reasons: [] }],
+          nextWatermark: ONE_DAY[0]!.day });
+      },
+      log: (line) => lines.push(line),
+    });
+    expect(result).toBe(0);
+    expect(lines.join("\n")).toContain("runtime");
+    expect(lines.at(-1)).toContain("$0.53");
+    expect(lines.join("\n")).not.toContain("$1.25");
+  });
+
+  it("never totals a refused upload as spend, even if the old response omitted a price", async () => {
+    const { path } = freshConfig();
+    const lines: string[] = [];
+    await sync({
+      configPath: path, now: () => NOW, env: ENV, home: tmpdir(),
+      readUsage: async () => ONE_DAY,
+      fetch: async () => Response.json({
+        days: [{ ...ONE_DAY[0], trustLevel: "quarantined", reasons: [{ code: "evidence_required", message: "No evidence" }] }],
+        nextWatermark: null,
+      }), log: (line) => lines.push(line),
+    });
+    expect(lines.join("\n")).toContain("No evidence");
+    expect(lines.at(-1)).toContain("$0.00");
+    expect(JSON.parse(readFileSync(path, "utf8")).lastSyncedDay).toBeNull();
+  });
+
+  it("sizes payloads in UTF-8 bytes", () => {
+    const row = { ...ONE_DAY[0]!, model: "🧪".repeat(64), receipts: [] };
+    const limit = JSON.stringify(row).length * 2 + 2;
+    expect(pageDays([row, row], limit)).toHaveLength(2);
   });
 });

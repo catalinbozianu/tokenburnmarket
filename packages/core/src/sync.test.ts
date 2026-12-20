@@ -163,3 +163,30 @@ describe("UtcDaySchema", () => {
     }
   });
 });
+
+describe("runtime evidence in v2", () => {
+  const turn = { hash: "c".repeat(64), inputTokens: 10, cachedInputTokens: 0,
+    cacheWriteTokens: 0, outputTokens: 200, reasoningTokens: 0 };
+  const day = { ...payload().days[0]!, turns: [turn] };
+
+  it("keeps every turn counter covered by the device signature", async () => {
+    const keys = await generateDeviceKeyPair();
+    const signed = await createSignedSync(keys.privateKey, payload({ days: [day] }));
+    expect((await verifySyncBody(keys.publicKey, signed)).ok).toBe(true);
+    const changed = structuredClone(signed);
+    changed.payload.days[0]!.turns![0]!.cachedInputTokens++;
+    expect(await verifySyncBody(keys.publicKey, changed)).toEqual({ ok: false, error: "bad_signature" });
+  });
+
+  it("parses old signatures for upgrade notices, and rejects ambiguous or client-attested data", () => {
+    expect(SyncPayloadSchema.safeParse(payload({ version: 1 })).success).toBe(true);
+    const malformed = [
+      { version: 1, days: [day] }, { days: [day, day] }, { days: [{ ...day, measurement: "provider" }] },
+      { days: [{ ...day, priceVersion: "custom" }] }, { days: [{ ...day, turns: [] }] },
+      ...[{ hash: "raw session" }, { inputTokens: -1 }, { outputTokens: 1.5 },
+        { cacheWriteTokens: Number.MAX_SAFE_INTEGER + 1 }, { prompt: "never" }, { providerConfirmed: true },
+      ].map((extra) => ({ days: [{ ...day, turns: [{ ...turn, ...extra }] }] })),
+    ];
+    for (const extra of malformed) expect(SyncPayloadSchema.safeParse({ ...payload(), ...extra }).success).toBe(false);
+  });
+});

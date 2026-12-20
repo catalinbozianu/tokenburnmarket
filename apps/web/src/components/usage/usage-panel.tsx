@@ -18,6 +18,8 @@ import {
 } from "@/lib/usage";
 import { tokensIn } from "@/lib/usage";
 
+const sourceLabel = { legacy: "Earlier history", runtime: "T3 Code runtime", provider: "Provider reports" };
+
 const money = (usd: number) =>
   usd.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
 
@@ -246,8 +248,14 @@ export function UsagePanel({
           </div>
 
           <p className="mt-8 max-w-[52ch] text-[0.85rem] text-subtle">
-            Verified means signed by a device and plausible. Not proof. Reported means the agent
-            gives us no message identifiers to check against.
+            <span className="mb-1 block text-foreground">
+              {summary.byMeasurement.map((group) => `${sourceLabel[group.source]} ${money(group.costUsd)}`).join(" · ")}
+            </span>
+            A verified badge includes checks on local records. Only provider reports confirm
+            usage independently.{" "}
+            <Link href="/docs/verification" className="text-primary-text hover:underline">
+              How scoring works
+            </Link>
           </p>
         </>
       ) : (

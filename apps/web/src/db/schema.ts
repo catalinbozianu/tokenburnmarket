@@ -3,10 +3,12 @@
   Credits carry four decimals everywhere (CREDIT_DECIMALS in core), so every
   Credit column is numeric(14, 4); timestamps are UTC.
 */
+import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
   char,
+  check,
   customType,
   date,
   index,
@@ -210,6 +212,9 @@ export interface UsageReason {
   `quarantine_reasons` holds every reason attached to the row, including the
   benign `no_receipt_stream` that makes a row Reported rather than Verified.
 */
+export const measurement = pgEnum("measurement", ["legacy", "runtime", "provider"]);
+export type Measurement = (typeof measurement.enumValues)[number];
+
 export const usageDays = pgTable(
   "usage_days",
   {
@@ -229,6 +234,9 @@ export const usageDays = pgTable(
     outputTokens: bigint("output_tokens", { mode: "number" }).notNull().default(0),
     reasoningTokens: bigint("reasoning_tokens", { mode: "number" }).notNull().default(0),
     costUsd: numeric("cost_usd", { precision: 14, scale: 6, mode: "number" }).notNull().default(0),
+    /** Local runtime events and direct provider reports have different trust boundaries. */
+    measurement: measurement("measurement").notNull(),
+    priceVersion: text("price_version"),
     trustLevel: trustLevel("trust_level").notNull(),
     quarantineReasons: jsonb("quarantine_reasons").$type<UsageReason[]>().notNull().default([]),
     receiptCount: integer("receipt_count").notNull().default(0),
@@ -243,6 +251,9 @@ export const usageDays = pgTable(
   (table) => [
     primaryKey({ columns: [table.deviceId, table.day, table.provider, table.model] }),
     index("usage_days_builder_day_idx").on(table.builderId, table.day),
+    check("usage_days_price_source", sql`(${table.measurement} = 'legacy') = (${table.priceVersion} is null)`),
+    check("usage_days_final_invalidation", sql`${table.trustLevel} = 'quarantined' or
+      not (${table.quarantineReasons} @> '[{"code":"confirmed_synthetic"}]'::jsonb)`),
   ],
 );
 
@@ -275,6 +286,21 @@ export const receipts = pgTable(
 );
 
 export type Receipt = typeof receipts.$inferSelect;
+
+/**
+ * Global replay protection for recent runtime observations. The claim binds a
+ * native turn hash to one account, device, UTC day, model and set of counters.
+ * No prompts, raw session identifiers or per-turn token counts are retained.
+ */
+export const runtimeTurns = pgTable(
+  "runtime_turns",
+  {
+    hash: bytea("hash").primaryKey(),
+    claim: bytea("claim").notNull(),
+    day: date("day").notNull(),
+  },
+  (table) => [index("runtime_turns_day_idx").on(table.day)],
+);
 
 /*
   Builder-day rollup: the row Leaderboards, the mint and Market resolution read.

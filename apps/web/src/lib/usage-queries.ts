@@ -46,6 +46,7 @@ export async function builderUsage(
       outputTokens: usageDays.outputTokens,
       reasoningTokens: usageDays.reasoningTokens,
       trustLevel: usageDays.trustLevel,
+      measurement: usageDays.measurement,
     })
     .from(usageDays)
     .where(

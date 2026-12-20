@@ -29,6 +29,8 @@ export interface UsageAggregate {
   outputTokens: number;
   reasoningTokens: number;
   costUsd: number;
+  /** Local cross-check for agents whose breakdown omits per-model reasoning. */
+  agentTotalTokens?: number;
   /** An incomplete supplemental scan must not replace an existing server row. */
   onlyIfMissing?: true;
 }
@@ -37,7 +39,7 @@ export interface UsageAggregate {
 export function ccusageCommand(env: NodeJS.ProcessEnv): string[] {
   const override = env.TBM_CCUSAGE?.trim();
   if (override) return override.split(/\s+/);
-  return ["npx", "-y", "ccusage@20.0.41"];
+  return ["npx", "-y", "ccusage@20.1.4"];
 }
 
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -113,6 +115,13 @@ export function parseUnifiedDaily(json: unknown, warn?: (message: string) => voi
       const visible = rows.reduce((sum, row) => sum + row.inputTokens + row.cachedInputTokens +
         row.cacheWriteTokens + row.outputTokens, 0);
       const extra = count(agent.totalTokens) - visible;
+      if (provider === "antigravity") {
+        // The SQLite reader must reconcile the full UTC day before assigning
+        // reasoning to individual models or attaching response IDs.
+        for (const row of rows) row.agentTotalTokens = count(agent.totalTokens);
+        if (extra > 0 && rows.length === 1) rows[0]!.reasoningTokens = extra;
+        continue;
+      }
       if (extra > 0 && rows.length === 1) {
         if (provider === "opencode" || provider === "gemini") rows[0]!.reasoningTokens = extra;
         else rows[0]!.outputTokens += extra;
@@ -178,7 +187,8 @@ async function spawnCcusage(env: NodeJS.ProcessEnv, args: string[], signal?: Abo
     const config = join(directory, "config.json");
     // Project ccusage settings can hide costs or restrict dates during an automatic sync.
     await writeFile(config, "{}", { mode: 0o600 });
-    return await runCollector(command!, [...base, ...args, "--config", config], env, signal);
+    // The collector has no need for a ccusage telemetry identifier or ping.
+    return await runCollector(command!, [...base, ...args, "--config", config], { ...env, DO_NOT_TRACK: "1" }, signal);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

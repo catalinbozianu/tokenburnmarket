@@ -6,7 +6,7 @@
 
 **Bet your burn.** Play-money prediction markets and leaderboards for AI coding agent usage.
 
-Connect your machine, your agent usage (read through [ccusage](https://github.com/ryoppippi/ccusage)) becomes credits, and you bet those credits on who burns what next: inside your community, in your country, or on the world board. Polymarket mechanics, no crypto, no cash in, no cash out.
+Connect a machine to earn credits for measured usage and bet on who burns what next in your community, country or worldwide. Polymarket mechanics, no crypto, no cash in, no cash out.
 
 Built by [Formidable Builders](https://formidable.builders). Licensed under the [MIT + NO CLAUDE License (`MITNC-1.0`)](LICENSE). Commits before the switch to `MITNC-1.0` stay available under the MIT License, and vendored third-party files keep their original MIT headers.
 
@@ -17,18 +17,18 @@ There are plenty of "who spent the most tokens" boards. Most rank raw spend, mos
 - **Communities first.** Invite link, your own board, a fresh market every week.
 - **Bets settle on usage.** Markets resolve automatically from synced data. No manual judging.
 - **Whales do not own the game.** Credits mint on a curve that flattens above a daily kink, so betting skill matters more than budget.
-- **Honest about verification.** Usage is signed by your device and checked for plausibility. We call that verified, and we say plainly that it is not proof.
+- **Honest about verification.** A device signature authenticates the uploader. Only server-fetched provider reports independently confirm usage.
 
 ## How it works
 
 1. Install the CLI (Node.js 22.15 or later), then `tokenburnmarket connect` to bind your machine. Approve the short code in the browser.
-2. The collector runs ccusage, builds daily totals per provider and model, signs them, and syncs. Only totals and identifier hashes leave your machine, never transcripts.
+2. The collector signs daily estimates, disjoint token counters and hashed identifiers. It reconciles T3 Code runtime records with [ccusage](https://github.com/ccusage/ccusage) history. Prompts and raw identifiers stay on your machine.
 3. `tokenburnmarket daemon install` starts a per-user service that uploads on the shared sync slots (00:00, 06:00, 12:00, 18:00 UTC); the MCP server does the same while an agent runs.
 4. Each closed day mints credits from your estimated cost (LiteLLM prices).
 5. Bet on markets: who burns most this week, will someone cross a threshold, who wins head to head, which model wins the race.
 6. Markets close, resolve from usage, and pay one credit per winning share.
 
-Works with ccusage sources, including Claude Code, Codex, Grok, Pi, Antigravity, Copilot, Gemini CLI, OpenCode, and Amp. Cursor account history is collected separately with the saved Cursor CLI login. Claude Code, Codex, Grok, Pi, OpenCode, and Cursor usage can be **verified** when matching receipt streams pass the checks. Usage without a receipt stream is **reported** and mints at a discount. See the [collector documentation](packages/cli/README.md#usage-sources) for source limits.
+New scores require collector **0.6.0** or later. They cover the last seven UTC days and use standard server prices. Completed Codex, Claude and Antigravity turns in T3 Code qualify when matched with history. Operators can also bind dedicated OpenAI or Anthropic API keys for direct reporting. Other file totals alone cannot earn points. Earlier scores are preserved. See [measurement rules](docs/adr/0009-usage-measurement.md) and [collector coverage](packages/cli/README.md#usage-sources).
 
 ## Repository
 

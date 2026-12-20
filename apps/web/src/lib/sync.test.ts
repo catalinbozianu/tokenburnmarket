@@ -91,6 +91,10 @@ function memoryStore(): Memory {
     machines,
     keptOut,
     foreignReceiptCalls,
+    // These are pre-measured fixtures for the persistence and legacy rules.
+    async measure(rows) {
+      return new Map(rows.map((row) => [row, { row: { ...row, measurement: "legacy" as const, priceVersion: null } }]));
+    },
     async syntheticMatches() {
       return { blockedDevice: false, fingerprints: new Set<string>() };
     },
@@ -265,7 +269,7 @@ describe("applySync", () => {
     const result = await applySync(store, device(DEVICE_A), payload(DEVICE_A, [day()]), NOW);
 
     expect(result.days).toEqual([
-      { day: DAY, provider: "claude", model: "claude-opus-5", trustLevel: "verified", reasons: [] },
+      { day: DAY, provider: "claude", model: "claude-opus-5", trustLevel: "verified", measurement: "legacy", costUsd: 5, reasons: [] },
     ]);
     expect(result.nextWatermark).toBe(DAY);
     expect(store.builderDays.get(`${BUILDER}|${DAY}`)).toMatchObject({

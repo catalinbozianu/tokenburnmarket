@@ -54,6 +54,7 @@ async function seed() {
     .returning({ id: devices.id });
 
   await db.insert(usageDays).values({
+    measurement: "legacy",
     ...KEY,
     deviceId: device!.id,
     builderId: builder!.id,
@@ -78,6 +79,21 @@ async function seed() {
 describe.skipIf(!connected)("reviewing quarantined usage", () => {
   beforeEach(cleanup);
   afterAll(cleanup);
+
+  it("keeps final invalidations out of ordinary review, including a stale approval", async () => {
+    const { builderId, key } = await seed();
+    await db.update(usageDays).set({
+      quarantineReasons: [{ code: "confirmed_synthetic", message: "Invalidated" }],
+    }).where(eq(usageDays.deviceId, key.deviceId));
+    expect((await quarantineQueue()).find((group) => group.builderId === builderId)).toBeUndefined();
+    expect(await applyReview(drizzleAdminReviewStore, {
+      key, decision: "verified", note: null, reviewerId: builderId,
+    })).toMatchObject({ applied: false, credits: 0 });
+    await drizzleAdminReviewStore.setTrustLevel(key, "reported");
+    const [stored] = await db.select().from(usageDays).where(eq(usageDays.deviceId, key.deviceId));
+    expect(stored?.trustLevel).toBe("quarantined");
+    expect(await db.select().from(quarantineReviews).where(eq(quarantineReviews.deviceId, key.deviceId))).toHaveLength(0);
+  });
 
   it("approving recounts the day, mints it, and empties the queue", async () => {
     const { builderId, key } = await seed();

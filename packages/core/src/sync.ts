@@ -11,7 +11,15 @@ import type { UsageDayInput } from "./plausibility";
 import { signPayload, verifyPayload } from "./signing";
 
 /** Bumped when the payload shape changes in a way old Collectors cannot produce. */
-export const SYNC_PAYLOAD_VERSION = 1;
+export const SYNC_PAYLOAD_VERSION = 2;
+export const MAX_RUNTIME_TURNS = 10_000;
+/** Match replay protection and receipt retention, inclusive of today. */
+export const RECEIPT_RETENTION_DAYS = 7;
+
+export function receiptCutoffDay(now: Date): string {
+  const cutoff = now.getTime() - (RECEIPT_RETENTION_DAYS - 1) * 86_400_000;
+  return new Date(cutoff).toISOString().slice(0, 10);
+}
 
 /** Caps that keep one upload bounded. Beyond these the Collector must page. */
 export const MAX_SYNC_DAYS = 400;
@@ -38,6 +46,18 @@ export const UtcDaySchema = z
     return !Number.isNaN(start) && new Date(start).toISOString().slice(0, 10) === day && day >= "2000-01-01";
   }, "not a real calendar day");
 
+/** An observed provider turn. Only disjoint counters and an opaque identifier leave the machine. */
+export const RuntimeTurnSchema = z.object({
+  hash: ReceiptHashSchema,
+  inputTokens: tokenCount,
+  cachedInputTokens: tokenCount,
+  cacheWriteTokens: tokenCount,
+  outputTokens: tokenCount,
+  reasoningTokens: tokenCount,
+}).strict();
+
+export type RuntimeTurn = z.infer<typeof RuntimeTurnSchema>;
+
 export const SyncDaySchema = z
   .object({
     day: UtcDaySchema,
@@ -51,6 +71,8 @@ export const SyncDaySchema = z
     costUsd: z.number().min(0).max(1_000_000).finite(),
     /** Empty means this agent exposes no message identifiers, so the row is Reported. */
     receipts: z.array(ReceiptHashSchema).max(MAX_RECEIPTS_PER_DAY),
+    /** Runtime observations are a subset of the local aggregate, never additive. */
+    turns: z.array(RuntimeTurnSchema).min(1).max(MAX_RUNTIME_TURNS).optional(),
     /** Incomplete collection may fill a missing row, but must not replace stored usage. */
     onlyIfMissing: z.literal(true).optional(),
   })
@@ -58,7 +80,7 @@ export const SyncDaySchema = z
 
 export const SyncPayloadSchema = z
   .object({
-    version: z.literal(SYNC_PAYLOAD_VERSION),
+    version: z.union([z.literal(1), z.literal(SYNC_PAYLOAD_VERSION)]),
     deviceId: z.uuid(),
     /** ISO-8601 instant in UTC, e.g. `2026-08-17T09:30:00.000Z`. Replay window lives server-side. */
     sentAt: z.iso.datetime(),
@@ -69,7 +91,12 @@ export const SyncPayloadSchema = z
     reviewHistory: z.literal(true).optional(),
     days: z.array(SyncDaySchema).min(1).max(MAX_SYNC_DAYS),
   })
-  .strict();
+  .strict()
+  .refine((payload) => payload.version === 2 || payload.days.every((day) => !day.turns),
+    "Runtime observations require a version 2 collector.")
+  .refine((payload) => new Set(payload.days.map((row) =>
+    JSON.stringify([row.day, row.provider, row.model]))).size === payload.days.length,
+    "A sync cannot contain the same day, provider and model twice.");
 
 /** Transport wrapper. A body without a signature is not a Sync. */
 export const SignedSyncSchema = z

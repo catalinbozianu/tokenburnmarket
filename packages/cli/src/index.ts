@@ -39,10 +39,12 @@ const USAGE = `tokenburnmarket
   --server URL     the server to talk to, also settable as TBM_SERVER
   --name NAME      what this device is called, defaults to the hostname
   --since N        collect the last N days instead of the days since the last sync
-  --all            collect every day on this machine, to fill in or correct history
-  --dry-run        show what would be uploaded, upload nothing
+  --all            retry all seven eligible UTC days, or preview all with --dry-run
+  --dry-run        show local estimates and runtime coverage, upload nothing
   --quiet          print nothing unless something went wrong
   --version        print the version
+
+Scoring needs matched T3 Code runtime usage or a server-confirmed provider report.
 
 The MCP server exposes sync_usage, my_stats, my_communities, list_markets and
 place_bet. place_bet quotes the trade and spends nothing unless it is called

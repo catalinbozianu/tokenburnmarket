@@ -22,7 +22,7 @@ const WINDOWS = { today: 1, week: 7, month: 30 } as const;
 const RECENT_BETS = 5;
 
 function window(summary: UsageSummary) {
-  return { costUsd: summary.totalCostUsd, tokens: summary.totalTokens };
+  return { costUsd: summary.totalCostUsd, tokens: summary.totalTokens, byMeasurement: summary.byMeasurement };
 }
 
 export async function GET(request: Request) {

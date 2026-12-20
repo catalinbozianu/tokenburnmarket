@@ -7,8 +7,10 @@
 */
 import { weakestTrustLevel } from "@tokenburnmarket/core";
 import type { TrustLevel } from "@tokenburnmarket/core";
+import type { Measurement } from "@/db/schema";
 
 export interface UsageRow {
+  measurement: Measurement;
   day: string;
   provider: string;
   model: string;
@@ -41,6 +43,7 @@ export interface UsageSummary {
   days: UsageDayPoint[];
   byProvider: UsageGroup[];
   byModel: UsageGroup[];
+  byMeasurement: { source: Measurement; costUsd: number; tokens: number }[];
   totalCostUsd: number;
   totalTokens: number;
   /** The rows a viewer other than the owner never sees. */
@@ -138,6 +141,14 @@ export function summarizeUsage(rows: readonly UsageRow[], days: readonly string[
     })),
     byProvider: group(counted, false),
     byModel: group(counted, true),
+    byMeasurement: (["provider", "runtime", "legacy"] as const).flatMap((source) => {
+      const bucket = counted.filter((row) => row.measurement === source);
+      return bucket.length ? [{
+        source,
+        costUsd: round(bucket.reduce((sum, row) => sum + row.costUsd, 0)),
+        tokens: bucket.reduce((sum, row) => sum + tokensIn(row), 0),
+      }] : [];
+    }),
     totalCostUsd: round(counted.reduce((sum, row) => sum + row.costUsd, 0)),
     totalTokens: counted.reduce((sum, row) => sum + tokensIn(row), 0),
     quarantined: rows.filter((row) => row.trustLevel === "quarantined"),

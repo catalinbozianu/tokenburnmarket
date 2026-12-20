@@ -30,8 +30,12 @@ export default function DocsSetupPage() {
         Run the setup on the computer whose usage you want to track.
       </p>
       <p className="mt-4 text-[1.05rem] text-muted">
-        We upload token counts, cost, and hashed message IDs. Prompts and paths stay on your
-        machine.
+        Collector 0.6.0 and later can score completed T3 Code usage for Codex, Claude and
+        Antigravity, or usage matched to a dedicated provider report. File totals alone
+        earn no new score.{" "}
+        <Link href="/docs/verification" className="text-primary-text hover:underline">
+          Check what counts
+        </Link>
       </p>
       <div className="mt-5 flex flex-wrap gap-x-6 gap-y-2 text-sm text-primary-text">
         <a href="#manual" className="hover:underline">New computer: manual setup</a>
@@ -71,7 +75,7 @@ export default function DocsSetupPage() {
           if asked. The code lasts ten minutes. The private key stays on this computer.
         </p>
         <p className="mt-3 text-[0.95rem] text-muted">
-          Connection uploads all available history on a new computer. Wait for the first upload
+          Connection checks the last seven UTC days on a new computer. Wait for the first upload
           to finish before continuing. If the upload fails, run{" "}
           <span className="type-data">tokenburnmarket sync</span>.
         </p>
@@ -88,10 +92,9 @@ export default function DocsSetupPage() {
           On macOS, the install output shows the log path for checking sync errors.
         </p>
         <p className="mt-3 text-[0.95rem] text-muted">
-          If this computer has no eligible history and sync reports &quot;Nothing to sync.&quot;,
-          &quot;Synced to&quot; and &quot;Last sync&quot; may show &quot;never&quot;. The computer
-          is connected; the first upload awaits usage. Check that the service is running
-          without errors. The daemon will pick up usage on its next scheduled sync.
+          If this computer has no eligible history, &quot;Synced to&quot; may show &quot;never&quot;.
+          Check <span className="type-data">tokenburnmarket sync --dry-run</span> for runtime
+          records. You can stay connected while waiting for eligible usage.
         </p>
         <p className="mt-3 text-[0.95rem] text-muted">
           Reconnecting a machine keeps its device. If you connected one machine more than once
@@ -146,7 +149,7 @@ export default function DocsSetupPage() {
 
         <h3 className="type-label mt-8">sync and check</h3>
         <p className="mt-3 text-[0.95rem] text-muted">
-          Send your whole history once, then let the daemon keep it current.{" "}
+          Resync eligible days once, then let the daemon keep them current.{" "}
           <span className="type-data">status</span> shows the version and says when a newer one
           is available.
         </p>
@@ -248,7 +251,8 @@ export default function DocsSetupPage() {
       <p className="mt-3 text-[0.95rem] text-muted">
         Setup is complete once this computer is connected and its background service is running.
         Use these commands when you need to inspect or sync usage manually. A sync uploads changed
-        daily totals and receipt hashes.
+        daily totals, model names, estimates, per-turn counters and hashed identifiers.
+        Prompts, paths and raw session IDs stay local.
       </p>
       <dl className="mt-4 grid max-w-[38rem] gap-5 text-[0.95rem] text-muted">
         <div>
@@ -262,14 +266,12 @@ export default function DocsSetupPage() {
         <div>
           <dt><CommandLine command="tokenburnmarket sync --all" /></dt>
           <dd className="mt-2">
-            Every day this machine still has. Missing days are added, and a day already counted
-            goes up or is corrected. An older day never goes down because old transcripts were
-            deleted.
+            Retries today and the previous six UTC days. Earlier scores stay in place.
           </dd>
         </div>
         <div>
           <dt><CommandLine command="tokenburnmarket sync --dry-run" /></dt>
-          <dd className="mt-2">Prints what would go up and sends nothing.</dd>
+          <dd className="mt-2">Shows local estimates and runtime coverage without uploading. The server prices eligible usage.</dd>
         </div>
         <div>
           <dt><CommandLine command="tokenburnmarket sync --quiet" /></dt>

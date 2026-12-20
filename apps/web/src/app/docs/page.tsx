@@ -43,7 +43,7 @@ export default function DocsIndexPage() {
       <ol className="mt-4 space-y-3 text-[0.95rem] text-muted">
         <li>
           <span className="text-foreground">1.</span> One prompt connects your machine and keeps it
-          synced. Only token counts, cost, and hashed message IDs leave it.
+          synced. The collector sends counters, estimates, model names and hashed identifiers.
         </li>
         <li>
           <span className="text-foreground">2.</span> Each closed day mints credits from what your
@@ -56,7 +56,7 @@ export default function DocsIndexPage() {
       </ol>
 
       <p className="mt-8 border-l-2 border-ember pl-5 text-[1.05rem]">
-        Verified means signed and plausible. <span className="text-muted">Not proof.</span>
+        New scores require runtime or provider evidence. <span className="text-muted">Only provider reports are independent.</span>
       </p>
     </article>
   );

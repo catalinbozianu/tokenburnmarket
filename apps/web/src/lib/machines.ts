@@ -16,7 +16,7 @@
 */
 import { MAX_RECEIPTS_PER_DAY, checkPlausibility } from "@tokenburnmarket/core";
 import type { TrustLevel } from "@tokenburnmarket/core";
-import type { UsageReason } from "@/db/schema";
+import type { Measurement, UsageReason } from "@/db/schema";
 
 export const DUPLICATE_REASON: UsageReason = {
   code: "duplicate_of_device",
@@ -81,6 +81,7 @@ export function supersedes(next: UsageFigures, prev: UsageFigures): boolean {
 
 /** A stored or about-to-be-stored Usage row, as the machine rule reads it. */
 export interface MachineRow extends UsageFigures {
+  measurement?: Measurement;
   deviceId: string;
   day: string;
   provider: string;
@@ -118,7 +119,10 @@ function eligible(row: MachineRow, members: ReadonlySet<string>): boolean {
 
 /** The counted row: readings in the order they arrived, each replacing the last when it supersedes it. */
 function pickOwner(rows: readonly MachineRow[]): MachineRow | undefined {
-  const ordered = [...rows].sort(
+  // A sibling's runtime subset cannot replace history accepted before
+  // cutover. Regrouping must reach the same result in either sync order.
+  const historical = rows.filter((row) => row.measurement === "legacy");
+  const ordered = (historical.length ? historical : [...rows]).sort(
     (a, b) => a.checkedAt.getTime() - b.checkedAt.getTime() || a.deviceId.localeCompare(b.deviceId),
   );
   let owner = ordered[0];
@@ -148,6 +152,11 @@ export function checkedVerdict(
     },
     { now },
   );
+  // Runtime already passed the receipt test against the complete history.
+  // The counted subset can be much smaller than that history on a mixed day.
+  if ((row.measurement === "runtime" || row.measurement === "provider") && check.trustLevel === "reported") {
+    return { trustLevel: "verified", quarantineReasons: [] };
+  }
   return { trustLevel: check.trustLevel, quarantineReasons: check.reasons.map((reason) => ({ ...reason })) };
 }
 

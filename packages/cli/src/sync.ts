@@ -1,15 +1,18 @@
 /*
   `tokenburnmarket sync`: read this machine's Usage, sign it, upload it.
 
-  Nothing leaves the machine except token counts, cost, and the hashes of
-  message identifiers. No prompts, no file names, no project paths.
+  Upload aggregate history, observed counters and hashed identifiers only.
+  No prompts, raw session IDs, file names or project paths.
 */
 import { homedir } from "node:os";
 import {
   checkPlausibility,
   createSignedSync,
   inSyncWindow,
+  MAX_RUNTIME_TURNS,
   MAX_SYNC_DAYS,
+  SYNC_PAYLOAD_VERSION,
+  receiptCutoffDay,
   nextSyncSlot,
   SYNC_JITTER_MS,
   SYNC_TRIGGER_HEADER,
@@ -21,13 +24,16 @@ import type { SyncDay, SyncPayload, SyncTrigger, TrustLevel } from "@tokenburnma
 import { readUsageAggregates } from "./ccusage.js";
 import { buildSyncDays, windowStart } from "./collect.js";
 import { currentConfigPath, readConfig, writeConfig } from "./config.js";
-import { readReceiptStreams } from "./receipts.js";
+import { readReceiptStreams, receiptKey } from "./receipts.js";
 import { acquireSyncLock } from "./sync-lock.js";
 import { usageEnvironment } from "./usage-environment.js";
-import { readMachineUsage } from "./machine-usage.js";
+import { readT3Turns } from "./t3-turns.js";
+import { readMachineUsage, type MachineUsage } from "./machine-usage.js";
 
 /** One row of the server's answer, or of the local preview a dry run prints. */
 interface DayOutcome {
+  costUsd?: number;
+  measurement?: "legacy" | "runtime" | "provider" | "file only";
   day: string;
   provider: string;
   model: string;
@@ -65,6 +71,7 @@ export interface SyncOptions {
   home?: string;
   /** Injected in tests. Defaults spawn ccusage and talk to the real server. */
   readUsage?: typeof readUsageAggregates;
+  readTurns?: typeof readT3Turns;
   collectUsage?: typeof readMachineUsage;
   fetch?: typeof fetch;
 }
@@ -91,7 +98,7 @@ export function pageDays(
   let page: SyncDay[] = [];
   let bytes = 0;
   for (const day of days) {
-    const size = JSON.stringify(day).length + 1;
+    const size = Buffer.byteLength(JSON.stringify(day)) + 1;
     if (page.length > 0 && (bytes + size > maxBytes || page.length >= maxRows)) {
       pages.push(page);
       page = [];
@@ -114,15 +121,20 @@ function agoLine(then: number, now: number): string {
 const money = (usd: number) =>
   `$${usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+function outcomeCost(row: DayOutcome, costs: Map<string, number>) {
+  if (row.trustLevel === "quarantined") return 0;
+  return row.costUsd ?? costs.get(receiptKey(row.day, row.provider, row.model)) ?? 0;
+}
+
 /** A dense, aligned table. Numbers are right aligned; nothing is truncated silently. */
 export function formatSummary(rows: readonly DayOutcome[], costs: Map<string, number>): string[] {
-  const header = ["day", "provider", "model", "cost", "trust"];
+  const header = ["day", "provider", "model", "cost", "evidence"];
   const body = rows.map((row) => [
     row.day,
     row.provider,
     row.model,
-    money(costs.get(`${row.day} ${row.provider} ${row.model}`) ?? 0),
-    row.trustLevel,
+    money(outcomeCost(row, costs)),
+    row.trustLevel === "quarantined" ? "not counted" : row.measurement ?? row.trustLevel,
   ]);
   const widths = header.map((_, column) =>
     Math.max(header[column]!.length, ...body.map((cells) => cells[column]!.length)),
@@ -162,6 +174,7 @@ function preview(days: readonly SyncDay[], now: Date): DayOutcome[] {
       provider: day.provider,
       model: day.model,
       trustLevel: result.trustLevel,
+      measurement: day.turns?.length ? "runtime" : "file only",
       reasons: result.reasons,
     };
   });
@@ -178,7 +191,7 @@ class SyncRefused extends Error {
 }
 
 /** Refusals about the device or the clock, which every later page would get too. */
-const REFUSALS_FOR_EVERY_PAGE = new Set([401, 403, 429]);
+const REFUSALS_FOR_EVERY_PAGE = new Set([401, 403, 426, 429]);
 
 async function upload(
   serverUrl: string,
@@ -255,35 +268,56 @@ async function syncLocked(options: SyncOptions): Promise<number> {
     }
   }
 
-  const start = windowStart({
+  const requested = windowStart({
     now,
     watermarkDay: config.lastSyncedDay,
     sinceDays: options.sinceDays,
     all: options.all,
   });
-  // A wide window on a device that synced before goes over days the server has.
-  const history = Boolean(config.lastSyncedDay) && (options.all || options.sinceDays !== undefined);
+  const cutoff = receiptCutoffDay(now);
+  // A wide dry run can still inspect historical estimates. Never upload
+  // identifiers older than the server's replay-protection window.
+  const start = options.dryRun ? requested : requested && requested > cutoff ? requested : cutoff;
 
   log(
     start
       ? `Reading usage since ${start}.`
       : "Reading all usage on this machine. This takes a moment the first time.",
   );
-  if (history) {
-    log("The server adds missing days. A day it already has changes only if this machine still has all its messages or reports more tokens.");
+  if (options.all || (requested && requested < cutoff)) {
+    log(`Only usage since ${cutoff} UTC is eligible for new scoring. Earlier history is preserved.`);
   }
   const sourceOptions = { since: start, env, home, signal: options.signal, warn: log };
   const collected = options.readUsage ? await options.readUsage(sourceOptions) : null;
   options.signal?.throwIfAborted();
-  const { aggregates, receipts } = collected !== null
+  const { aggregates, receipts, antigravity }: MachineUsage = collected !== null
     ? { aggregates: collected, receipts: readReceiptStreams(env, home, start) }
     : await (options.collectUsage ?? readMachineUsage)(sourceOptions);
+  options.signal?.throwIfAborted();
+  const observations = (options.readTurns ?? readT3Turns)({ ...sourceOptions, now, antigravity });
   options.signal?.throwIfAborted();
   // A row the server would refuse is left out with a note, so one bad estimate
   // cannot hold back every other day.
   const days: SyncDay[] = [];
   const skipped: string[] = [];
   for (const day of buildSyncDays(aggregates, receipts, { now, start })) {
+    const turns = observations.get(receiptKey(day.day, day.provider, day.model));
+    if (turns?.length && day.receipts.length && !day.onlyIfMissing) {
+      // Preserve whole turns, even on a day near the per-request byte limit.
+      // Keep every transcript receipt: a partial stream would change dedupe.
+      const budget = MAX_PAYLOAD_BYTES - Buffer.byteLength(JSON.stringify(day)) - 512;
+      let used = 0;
+      const fitting = [];
+      for (const turn of turns) {
+        used += Buffer.byteLength(JSON.stringify(turn)) + 1;
+        if (used > budget || fitting.length === MAX_RUNTIME_TURNS) break;
+        fitting.push(turn);
+      }
+      if (fitting.length) day.turns = fitting;
+      if (fitting.length < turns.length) {
+        log(`${day.day} ${day.provider} ${day.model} exceeds the upload limit. Sending ${fitting.length} of ${turns.length} runtime records.`);
+      }
+    }
     const parsed = SyncDaySchema.safeParse(day);
     if (parsed.success) days.push(day);
     else skipped.push(`${day.day} ${day.provider} ${day.model}: ${parsed.error.issues[0]?.message ?? "invalid"}`);
@@ -300,7 +334,10 @@ async function syncLocked(options: SyncOptions): Promise<number> {
   }
 
   // Budget less the envelope around the days, which is small and fixed.
-  const envelope = JSON.stringify({ version: 1, deviceId: config.deviceId, sentAt: now.toISOString(), days: [] }).length;
+  const envelope = Buffer.byteLength(JSON.stringify({
+    payload: { version: SYNC_PAYLOAD_VERSION, deviceId: config.deviceId, sentAt: now.toISOString(), days: [] },
+    signature: "x".repeat(88),
+  }));
   const pages = pageDays(days, (options.maxPayloadBytes ?? MAX_PAYLOAD_BYTES) - envelope);
 
   const payloads: SyncPayload[] = [];
@@ -308,7 +345,7 @@ async function syncLocked(options: SyncOptions): Promise<number> {
     // sentAt is stamped again just before each upload; this one only lets the
     // schema check run before anything goes up.
     const payload: SyncPayload = {
-      version: 1,
+      version: SYNC_PAYLOAD_VERSION,
       deviceId: config.deviceId,
       sentAt: (options.now ?? (() => new Date()))().toISOString(),
       days: pageDaysList,
@@ -329,8 +366,10 @@ async function syncLocked(options: SyncOptions): Promise<number> {
   const costs = new Map(days.map((day) => [`${day.day} ${day.provider} ${day.model}`, day.costUsd]));
   const receiptTotal = days.reduce((sum, day) => sum + day.receipts.length, 0);
 
+  const runtimeCount = days.reduce((sum, day) => sum + (day.turns?.length ?? 0), 0);
+  log(`${runtimeCount} runtime records. Scoring requires matched runtime usage or a direct provider report.`);
   if (options.dryRun) {
-    log("");
+    log("Local estimates only. The server checks evidence, prices each model and excludes unsupported rows.");
     for (const line of formatSummary(preview(days, now), costs)) {
       log(line);
     }
@@ -388,7 +427,7 @@ async function syncLocked(options: SyncOptions): Promise<number> {
     }
   }
 
-  const total = days.reduce((sum, day) => sum + day.costUsd, 0);
+  const total = outcomes.reduce((sum, day) => sum + outcomeCost(day, costs), 0);
   if (!options.brief) log("");
   log(`${outcomes.length} rows, ${money(total)}, ${receiptTotal} receipts. @${config.handle}`);
 

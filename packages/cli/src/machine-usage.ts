@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { supplementAntigravity, type AntigravityIndex } from "./antigravity.js";
 import { readCodexSessionModels, readUsageAggregates, type CcusageOptions, type UsageAggregate } from "./ccusage.js";
 import { readCursorUsage } from "./cursor.js";
 import { readOpenCodeDetails, type OpenCodeReadResult } from "./opencode.js";
@@ -8,6 +9,8 @@ import { usageEnvironment } from "./usage-environment.js";
 export interface MachineUsage {
   aggregates: UsageAggregate[];
   receipts: ReceiptIndex;
+  /** Local-only response metadata for matching completed runtime turns. */
+  antigravity?: AntigravityIndex;
 }
 
 export interface MachineUsageOptions extends CcusageOptions {
@@ -39,7 +42,7 @@ export async function readMachineUsage(options: MachineUsageOptions = {}): Promi
   let changed = false;
   for (const row of base) {
     if (row.provider !== "opencode") {
-      aggregates.push(row);
+      aggregates.push(row.provider === "antigravity" ? { ...row } : row);
       continue;
     }
     const key = receiptKey(row.day, row.provider, row.model);
@@ -60,11 +63,13 @@ export async function readMachineUsage(options: MachineUsageOptions = {}): Promi
     receipts.set(key, detail.receipts);
   }
   if (fallbackDays.size > 0) options.warn?.(openCodeFallbackWarning([...fallbackDays].sort(), details, changed));
+  const antigravity = await supplementAntigravity(aggregates, receipts, sourceOptions);
+  signal.throwIfAborted();
   const cursor = await (options.readCursor ?? readCursorUsage)(sourceOptions);
   signal.throwIfAborted();
   aggregates.push(...cursor.aggregates);
   for (const [key, hashes] of cursor.receipts) receipts.set(key, hashes);
-  return { aggregates, receipts };
+  return { aggregates, receipts, ...(antigravity.size ? { antigravity } : {}) };
 }
 
 function openCodeFallbackWarning(days: string[], read: OpenCodeReadResult, changed: boolean): string {

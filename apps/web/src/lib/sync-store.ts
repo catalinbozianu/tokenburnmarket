@@ -8,7 +8,8 @@
 */
 import { and, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { builderDays, devices, receipts, usageDays } from "@/db/schema";
+import { builderDays, devices, receipts, runtimeTurns, usageDays } from "@/db/schema";
+import { measureUsage, type ClaimTurns } from "./usage-measurement";
 import type {
   BuilderDayWrite,
   ForeignReceipt,
@@ -55,16 +56,15 @@ const latestDecisionIsKeep = sql`(
   limit 1
 ) = 'keep'`;
 
-// Only an operator can set this reason. Keep the evidence for review, but
-// exclude a final invalidation from rollups so it cannot hold a market open.
-// An admin clearing the quarantine also clears this restriction.
-const confirmedSynthetic = sql`(
-  "usage_days"."trust_level" = 'quarantined'
-  and "usage_days"."quarantine_reasons" @> '[{"code":"confirmed_synthetic"}]'::jsonb
+// A final invalidation remains evidence even if an old admin page tries to
+// clear its trust level. Only an explicit operator correction can remove it.
+export const confirmedSynthetic = sql`(
+  "usage_days"."quarantine_reasons" @> '[{"code":"confirmed_synthetic"}]'::jsonb
 )`;
 
 /** The columns the machine rule reads, for every query that feeds it. */
 const machineColumns = {
+  measurement: usageDays.measurement,
   deviceId: usageDays.deviceId,
   day: usageDays.day,
   provider: usageDays.provider,
@@ -82,7 +82,24 @@ const machineColumns = {
   checkedAt: usageDays.checkedAt,
 };
 
+// The global primary key arbitrates concurrent claims across accounts. A
+// separate read after ON CONFLICT observes the winner even when our insert
+// waited on an uncommitted transaction. Sorting prevents lock order cycles.
+const claimTurns: ClaimTurns = async (claims) => {
+  const owned = new Set<string>();
+  const ordered = [...claims].sort((a, b) => a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0);
+  for (const batch of chunks(ordered, RECEIPT_CHUNK)) {
+    await db.insert(runtimeTurns).values(batch).onConflictDoNothing();
+    const expected = new Map(batch.map(({ hash, claim }) => [hash, claim]));
+    const rows = await db.select({ hash: runtimeTurns.hash, claim: runtimeTurns.claim })
+      .from(runtimeTurns).where(inArray(runtimeTurns.hash, [...expected.keys()]));
+    for (const row of rows) if (expected.get(row.hash) === row.claim) owned.add(row.hash);
+  }
+  return owned;
+};
+
 export const drizzleSyncStore: SyncStore & RestoreStore & ReconcileStore = {
+  measure: (rows, device, now, cutoff) => measureUsage(rows, device, now, cutoff, claimTurns),
   async syntheticMatches(deviceId, fingerprints) {
     const matches = await db
       .selectDistinct({ deviceId: usageDays.deviceId, fingerprint: usageDays.receiptFingerprint })
@@ -213,6 +230,8 @@ export const drizzleSyncStore: SyncStore & RestoreStore & ReconcileStore = {
         receiptFingerprint: usageDays.receiptFingerprint,
         duplicateOfDeviceId: usageDays.duplicateOfDeviceId,
         checkedAt: usageDays.checkedAt,
+        measurement: usageDays.measurement,
+        priceVersion: usageDays.priceVersion,
         keptOut: sql<number>`case when "usage_days"."trust_level" = 'quarantined' and (${confirmedSynthetic} or ${latestDecisionIsKeep})
           then 1 else 0 end`.mapWith((value) => Number(value) === 1),
       })
@@ -264,6 +283,8 @@ export const drizzleSyncStore: SyncStore & RestoreStore & ReconcileStore = {
             outputTokens: sql`excluded.output_tokens`,
             reasoningTokens: sql`excluded.reasoning_tokens`,
             costUsd: sql`excluded.cost_usd`,
+            measurement: sql`excluded.measurement`,
+            priceVersion: sql`excluded.price_version`,
             trustLevel: sql`excluded.trust_level`,
             quarantineReasons: sql`excluded.quarantine_reasons`,
             receiptCount: sql`excluded.receipt_count`,
@@ -272,7 +293,9 @@ export const drizzleSyncStore: SyncStore & RestoreStore & ReconcileStore = {
             checkedAt: sql`excluded.checked_at`,
           },
           // An Admin may keep a row out after this Sync read it; the decision stands.
-          setWhere: sql`not ${confirmedSynthetic} and not coalesce(${latestDecisionIsKeep}, false)`,
+          setWhere: sql`not ${confirmedSynthetic} and not coalesce(${latestDecisionIsKeep}, false)
+            and (usage_days.measurement <> 'provider' or excluded.measurement = 'provider')
+            and (excluded.measurement <> 'runtime' or usage_days.cost_usd <= excluded.cost_usd)`,
         });
     }
   },
@@ -407,13 +430,17 @@ export const drizzleSyncStore: SyncStore & RestoreStore & ReconcileStore = {
   async advanceWatermark(deviceId, watermarkDay, syncedAt) {
     await db
       .update(devices)
-      .set({ lastSyncedDay: watermarkDay, lastSyncAt: syncedAt })
+      .set({
+        lastSyncedDay: sql`greatest(${devices.lastSyncedDay}, ${watermarkDay}::date)`,
+        lastSyncAt: sql`greatest(${devices.lastSyncAt}, ${syncedAt.toISOString()}::timestamptz)`,
+      })
       .where(eq(devices.id, deviceId));
   },
 };
 
 /** Drop Receipt Streams older than `cutoffDay`. Run daily from the mint job. */
 export async function pruneReceipts(cutoffDay: string): Promise<number> {
+  await db.delete(runtimeTurns).where(lt(runtimeTurns.day, cutoffDay));
   const result = await db.delete(receipts).where(lt(receipts.day, cutoffDay));
   return result.rowCount ?? 0;
 }

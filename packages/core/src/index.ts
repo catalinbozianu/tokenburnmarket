@@ -83,6 +83,10 @@ export {
   BACKFILL_WINDOW_DAYS,
   MAX_RECEIPTS_PER_DAY,
   MAX_SYNC_DAYS,
+  MAX_RUNTIME_TURNS,
+  RECEIPT_RETENTION_DAYS,
+  receiptCutoffDay,
+  RuntimeTurnSchema,
   ReceiptHashSchema,
   SYNC_PAYLOAD_VERSION,
   SignedSyncSchema,
@@ -94,7 +98,7 @@ export {
   usageDayInputFromSyncDay,
   verifySyncBody,
 } from "./sync";
-export type { SignedSync, SyncDay, SyncPayload, SyncVerification } from "./sync";
+export type { RuntimeTurn, SignedSync, SyncDay, SyncPayload, SyncVerification } from "./sync";
 
 // Sync Slots (ADR 0005): when automatic Syncs may land
 export {

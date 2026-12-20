@@ -33,8 +33,8 @@ export default function DocsCreditsPage() {
 
       <h2 className="type-heading">The curve</h2>
       <p className="mt-3 text-[0.95rem] text-muted">
-        Per builder, per UTC day, from the cost of that day&apos;s usage across all your devices,
-        priced by ccusage:
+        The server prices measured tokens at standard model rates and combines all your
+        devices for each UTC day. Earlier scores keep their original estimates.
       </p>
       <p className="type-data mt-4 rounded-(--radius-panel) border border-border bg-surface-sunken px-4 py-3 text-[0.95rem] text-foreground">
         mint = min(cost, {MINT_KINK_USD}) + 2 * sqrt(max(cost - {MINT_KINK_USD}, 0))
@@ -86,8 +86,8 @@ export default function DocsCreditsPage() {
           Verified usage mints the full curve.
         </li>
         <li>
-          Reported usage mints half. No receipt stream means we cannot dedupe it or check it for
-          coherence, so it is worth less, and the badge says so on the boards.
+          Reported usage mints half. New uploads need matching runtime or provider records
+          to earn any credits.
         </li>
         <li>
           Quarantined usage mints nothing while it is held. If an admin approves the day, the
@@ -115,9 +115,8 @@ export default function DocsCreditsPage() {
         <li>
           The mint runs once a day, at 00:20 UTC, over days that have closed. A day can be minted
           from a day after it closes. Late syncs are expected, so for one week from then the day is
-          topped up as more usage for it arrives. After that its credits are final: usage added to
-          an old day later moves the boards but mints nothing. A day minted for the first time after
-          that week, such as history from a new device, gets that one mint and no top-ups.
+          topped up as more eligible usage arrives. The collector can submit today and the
+          previous six UTC days. Earlier scores are preserved.
         </li>
         <li>
           Re-minting only ever adds. If a day&apos;s usage grows, you get the difference; it never

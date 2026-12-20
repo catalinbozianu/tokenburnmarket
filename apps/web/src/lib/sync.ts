@@ -22,17 +22,20 @@ import { createHash } from "node:crypto";
 import {
   BACKFILL_WINDOW_DAYS,
   checkPlausibility,
+  receiptCutoffDay,
   usageDayInputFromSyncDay,
   weakestTrustLevel,
 } from "@tokenburnmarket/core";
 import type { SyncDay, SyncPayload, TrustLevel } from "@tokenburnmarket/core";
-import type { UsageReason } from "@/db/schema";
+import type { Measurement, UsageReason } from "@/db/schema";
+import type { Measure, MeasuredDay } from "./usage-measurement";
 import { collectorMismatch, templatedRows } from "./collector-integrity";
 import {
   DUPLICATE_REASON,
   checkedVerdict,
   duplicateReasons,
   machineVerdicts,
+  processedTokens,
   supersedes,
   type MachineRow,
   type UsageFigures,
@@ -50,18 +53,7 @@ export type { MachineRow, UsageFigures, VerdictUpdate } from "./machines";
  */
 export const DUPLICATE_OVERLAP_RATIO = 0.9;
 
-/**
- * How many UTC days of Receipt Streams are kept, today included. Covers the
- * days a Collector re-sends on every run and the backfill window behind them,
- * which is everything a Device that has synced before can upload.
- */
-export const RECEIPT_RETENTION_DAYS = 7;
-
-/** The oldest UTC day whose receipts are still stored at `now`. */
-export function receiptCutoffDay(now: Date): string {
-  const cutoff = now.getTime() - (RECEIPT_RETENTION_DAYS - 1) * 86_400_000;
-  return new Date(cutoff).toISOString().slice(0, 10);
-}
+export { RECEIPT_RETENTION_DAYS, receiptCutoffDay } from "@tokenburnmarket/core";
 
 /** How far apart a Sync's `sentAt` and the server clock may be. */
 export const SYNC_CLOCK_SKEW_MS = 10 * 60 * 1000;
@@ -74,6 +66,8 @@ export interface SyncDevice {
 }
 
 export interface UsageRowWrite {
+  measurement: Measurement;
+  priceVersion: string | null;
   deviceId: string;
   builderId: string;
   day: string;
@@ -112,6 +106,8 @@ export interface UsageTwin extends UsageFigures {
 
 /** A Usage row this Device already uploaded, as a re-send reads it. */
 export interface StoredUsage extends UsageFigures {
+  measurement: Measurement;
+  priceVersion: string | null;
   day: string;
   provider: string;
   model: string;
@@ -158,6 +154,8 @@ export interface BuilderDayWrite {
 export type ReceiptOwners = Map<string, Set<string>>;
 
 export interface SyncStore {
+  /** The server reconciles independently observed evidence and prices before scoring. */
+  measure: Measure;
   /** Confirmed synthetic uploads block that uploader and exact replays on other Devices. */
   syntheticMatches(deviceId: string, fingerprints: string[]): Promise<{
     blockedDevice: boolean;
@@ -224,6 +222,9 @@ export interface ReconcileStore extends Pick<SyncStore, "usageRowsForDays" | "pu
 }
 
 export interface SyncDayOutcome {
+  /** Counted value. The device's estimate is never a scoring input. */
+  costUsd?: number;
+  measurement?: Measurement;
   day: string;
   provider: string;
   model: string;
@@ -245,7 +246,7 @@ interface Verdict {
 }
 
 function judgeDay(
-  row: SyncDay,
+  row: MeasuredDay,
   options: {
     now: Date;
     cutoffDay: string;
@@ -255,8 +256,8 @@ function judgeDay(
     previous?: StoredUsage;
   },
 ): Verdict {
-  const check = checkPlausibility(usageDayInputFromSyncDay(row), { now: options.now });
-  const reasons: UsageReason[] = check.reasons.map((reason) => ({ ...reason }));
+  const check = checkedVerdict({ ...row, receiptCount: row.receipts.length }, options.now);
+  const reasons = check.quarantineReasons;
 
   const duplicateOfDeviceId =
     row.day >= options.cutoffDay
@@ -462,8 +463,17 @@ export function backfillFloor(watermarkDay: string | null): string | null {
  * may fill a missing row, or refresh one without receipts inside the window,
  * but never replaces stored evidence.
  */
-function keepsStored(row: SyncDay, stored: StoredUsage, floor: string | null): boolean {
+function keepsStored(row: MeasuredDay, stored: StoredUsage, floor: string | null, today: string): boolean {
   if (stored.keptOut) return true;
+  if (row.measurement !== "legacy") {
+    // Preserve previously scored history through the cutover. A partial set
+    // of turns never displaces a stronger or more complete measurement.
+    if (stored.measurement === "legacy" && (row.day < today || row.costUsd < stored.costUsd)) return true;
+    if (stored.measurement === "provider" && row.measurement !== "provider") return true;
+    if (row.measurement === "runtime" &&
+        (processedTokens(figuresOf(row)) < processedTokens(stored) || row.costUsd < stored.costUsd)) return true;
+    if (row.measurement === "provider" && stored.measurement !== "legacy") return false;
+  }
   const pastFloor = floor !== null && row.day < floor;
   if (row.onlyIfMissing) return pastFloor || stored.receiptCount > 0;
   return pastFloor && !supersedes(figuresOf(row), stored);
@@ -486,6 +496,7 @@ function storedAsMachineRow(deviceId: string, row: StoredUsage): MachineRow {
     quarantineReasons: row.quarantineReasons,
     duplicateOfDeviceId: row.duplicateOfDeviceId,
     checkedAt: row.checkedAt,
+    measurement: row.measurement,
   };
 }
 
@@ -529,19 +540,41 @@ export async function applySync(
     const mismatch = blocked.blockedDevice || (fingerprint && blocked.fingerprints.has(fingerprint))
       ? { code: "blocked_upload", message: "This device or receipt stream was previously invalidated." }
       : collectorMismatch(row, templated);
-    const check = checkPlausibility(usageDayInputFromSyncDay(row), { now });
+    // Keep the legacy anomaly signature above, but never let a client
+    // estimate decide the value or plausibility of a measured upload.
+    const input = usageDayInputFromSyncDay(row);
+    if (payload.version === 2) input.costUsd = 0;
+    const check = checkPlausibility(input, { now });
     if (!mismatch && check.trustLevel !== "quarantined") continue;
     refused.set(usageKey(row), {
       day: row.day,
       provider: row.provider,
       model: row.model,
+      costUsd: 0,
       trustLevel: "quarantined",
       reasons: mismatch ? [mismatch] : check.reasons.map((reason) => ({ ...reason })),
     });
   }
-  const accepted = payload.days.filter((row) => !refused.has(usageKey(row)));
+  const candidates = payload.days.filter((row) => !refused.has(usageKey(row)));
+  const cutoffDay = receiptCutoffDay(now);
+  const decisions = await store.measure(candidates, device, now, cutoffDay);
+  const accepted: MeasuredDay[] = [];
+  for (const candidate of candidates) {
+    const decision = decisions.get(candidate)!;
+    if ("reason" in decision) {
+      const { day, provider, model } = candidate;
+      refused.set(usageKey(candidate), {
+        day, provider, model, costUsd: 0, trustLevel: "quarantined", reasons: [decision.reason],
+      });
+    } else {
+      accepted.push(decision.row);
+    }
+  }
 
   if (accepted.length === 0) {
+    // A valid collection can have no eligible evidence. Show the contact
+    // in Settings, but never skip a day on the strength of a refusal.
+    if (candidates.length) await store.advanceWatermark(device.id, device.watermarkDay, now);
     return { days: payload.days.map((row) => refused.get(usageKey(row))!), nextWatermark: device.watermarkDay };
   }
 
@@ -553,11 +586,10 @@ export async function applySync(
   const kept = new Map<string, StoredUsage>();
   for (const row of accepted) {
     const existing = stored.get(usageKey(row));
-    if (existing && keepsStored(row, existing, floor)) kept.set(usageKey(row), existing);
+    if (existing && keepsStored(row, existing, floor, now.toISOString().slice(0, 10))) kept.set(usageKey(row), existing);
   }
   const judged = accepted.filter((day) => !kept.has(usageKey(day)));
 
-  const cutoffDay = receiptCutoffDay(now);
   const recent = judged.filter((day) => day.day >= cutoffDay);
   const withReceipts = recent.filter((row) => row.receipts.length > 0);
   const foreignByRow = new Map<string, ReceiptOwners>();
@@ -617,7 +649,9 @@ export async function applySync(
       trustLevel: verdict.trustLevel,
       quarantineReasons: verdict.reasons,
       receiptCount: row.receipts.length,
-      receiptFingerprint: fingerprints.get(row) ?? null,
+      measurement: row.measurement,
+      priceVersion: row.priceVersion,
+      receiptFingerprint: receiptFingerprint(row.receipts),
       duplicateOfDeviceId: verdict.duplicateOfDeviceId,
       checkedAt: now,
     };
@@ -633,7 +667,7 @@ export async function applySync(
   const members = machineId === null ? [] : await store.machineMembers(device.builderId, machineId);
   const siblings = members.filter((id) => id !== device.id);
   if (siblings.length > 0) {
-      const memberSet = new Set(members);
+    const memberSet = new Set(members);
     const others = byUsageKey(await store.usageOfDevices(siblings, days));
     for (const [key, row] of own) {
       for (const update of machineVerdicts([row, ...(others.get(key) ?? [])], memberSet, now)) {
@@ -659,6 +693,8 @@ export async function applySync(
       provider: row.provider,
       model: row.model,
       trustLevel: final.trustLevel,
+      measurement: final.measurement,
+      costUsd: final.duplicateOfDeviceId || final.trustLevel === "quarantined" ? 0 : final.costUsd,
       reasons: final.quarantineReasons,
     };
   });

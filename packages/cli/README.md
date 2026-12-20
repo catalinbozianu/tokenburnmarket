@@ -4,13 +4,18 @@ Connect your machine to [tokenburnmarket](https://tokenburnmarket.vercel.app), s
 your coding agents burned, and trade the markets from inside the agent you are
 already talking to.
 
-Nothing leaves your machine except token counts, cost, and hashes of message
-identifiers. No prompts, no file names, no project paths.
+New scoring requires **0.6.0 or later**. The server counts completed T3 Code
+usage that matches local history, or a matching report it fetches for a
+dedicated organization API key. A transcript or a signed total alone is
+insufficient. Earlier scores stay in place.
+
+Uploads contain UTC dates, agent and model names, token totals, local cost
+estimates, per-turn counters and hashed identifiers. Prompts, raw session
+IDs, credentials and file paths stay local.
 
 ## Connect
 
-Requires Node.js 22.15 or later. On an older Node, Codex days older than about a
-week sync as Reported, because Node cannot read Codex's compressed logs.
+Requires Node.js 22.15 or later.
 
 ```
 npm install --global tokenburnmarket@latest
@@ -76,77 +81,92 @@ args = ["-y", "tokenburnmarket", "mcp"]
 ```
 tokenburnmarket sync            # the days since the last sync
 tokenburnmarket sync --since 7  # the last seven days
-tokenburnmarket sync --all      # every day this machine still has
-tokenburnmarket sync --dry-run  # what would go, without sending it
+tokenburnmarket sync --all      # retry all seven eligible UTC days
+tokenburnmarket sync --dry-run  # local estimates and coverage, no upload
 tokenburnmarket status          # what is stored on this machine
 ```
 
-`sync` is safe to run whenever. A sync you run yourself is never skipped and is
-not held to a slot. Versions before 0.3.0 only get through inside a slot, so
-update if a hand-run sync answers 429. A row the server would refuse, such as a
-negative count, is left out with a note, and the other rows still go up. If the
-server refuses one part of a large upload, the later parts still go up, and the
-command ends with an error that names the refused days.
+Manual sync works outside automatic slots. A sync uploads changed days and
+rechecks recent ones. The server accepts today and the previous six UTC days,
+matching its retention of individual receipts and replay checks. Repeating an
+upload does not add the same work twice. `--review-history` still aliases `--all`.
+For local estimates outside that window use `sync --all --dry-run`.
 
-Every sync sends the days since the last synced day, plus the two days before
-it. Older days change only when you send them again with `--since N` or `--all`.
-The server then adds the days it does not have. It replaces a day it has when
-the new reading saw at least the same messages, or reports at least as many
-tokens. That is how a corrected estimate lands. The last few days always take
-the latest reading, because they are still being written. An older day never
-goes down because old transcripts were deleted from this machine.
-
-## Fix your history
-
-After an update, or when your numbers look low, send your whole history once
-from every machine you use, then let the daemon keep it current:
+## Check your score
 
 ```sh
-tokenburnmarket update                 # or, on a new machine: npm install --global tokenburnmarket@latest
-tokenburnmarket sync --all --dry-run   # optional: see what will go up
+tokenburnmarket update
+tokenburnmarket sync --dry-run
 tokenburnmarket sync --all
 tokenburnmarket daemon install
 ```
 
-If you connected one machine more than once, open Settings on the site and set
-those devices to the same machine. Each day then counts once for that machine,
-from the most complete copy. Different machines, such as a laptop, a VM, and a
-remote server, always add up.
+The preview shows local estimates and how many runtime records were found.
+The upload shows the server value per row. The total is the counted amount
+for those rows, not an increase to your balance. A refused row contributes
+zero to the upload result and leaves any previously scored usage unchanged.
+A device can stay connected without any qualifying rows.
 
-`--review-history` from 0.4.0 still works. It now does the same as `--all`, and
-nothing is quarantined for its age.
+The collector reads completed Codex, Claude and Antigravity turns from T3
+Code's local `statev2.sqlite`. It uses `turnTokenUsage`, skips partial and
+ambiguous turns, and matches the counters to history by UTC day and model.
+Antigravity responses must also agree with the completed turn in the same
+native thread. Usage outside the matched portion earns no score. Missing
+runtime records may mean the tool is unsupported, the local profile was
+unavailable, or no eligible turn has completed yet.
+
+Both local sources can be edited. A runtime score means they agreed. Only a
+provider score has independent confirmation. An operator can assign a dedicated
+OpenAI or Anthropic organization API key to a device for closed-day checks.
+Keep admin credentials off the device. Consumer subscriptions do not provide
+that confirmation.
+
+The server applies versioned standard model rates. Provider invoices may
+include speed or long-context premiums, discounts and other adjustments.
+Unknown model prices do not earn points. Group reconnections of the same
+machine in Settings to keep one score per machine.
 
 ## Usage sources
 
-The collector uses ccusage 20.0.41 for Claude Code, Codex, Grok, Pi, OpenCode,
+The collector uses ccusage 20.1.4 for Claude Code, Codex, Grok, Pi, OpenCode,
 Antigravity, Gemini CLI, Copilot CLI, and its other supported agents. It uses an
 isolated ccusage configuration so project settings cannot hide costs or filter
-the sync window. Set source directories with the environment variables below.
+the sync window. It disables ccusage telemetry. Set source directories with
+the environment variables below.
 
-Cursor uses its dashboard API with your saved Cursor CLI login. This includes
-account usage from other machines. Receipt hashes let the server identify copies
-of that account history. Credentials go only to Cursor and are never uploaded to
-Token Burn Market. Sign in to the Cursor CLI to enable this source. A failed
-Cursor read prints a warning and leaves its stored totals unchanged.
+Antigravity CLI (`agy`) appears as `antigravity`. The collector discovers
+[Antigravity conversation databases](https://ccusage.com/guide/antigravity/)
+in the standard locations, including T3 Code and Orca profiles. For T3 Code
+it checks both `~/.t3` and `T3CODE_HOME`, under
+`{userdata,dev}/providers/antigravity/*/antigravity-acp/conversations/`.
+Set `ANTIGRAVITY_DATA_DIR` to restrict the scan to specific profiles.
+
+The collector checks Antigravity's local SQLite metadata against every
+model's input, cache and visible output counts and the complete UTC day total.
+When they agree, it includes per-model reasoning and hashes of response IDs.
+A copied profile counts once. When the metadata is incomplete or changes
+during the scan, only local estimates remain available. Existing scored
+usage stays in place. Reasoning may be missing on multi-model days.
+After upgrading, use `tokenburnmarket sync --all --dry-run` to check for
+previously missing days, then `tokenburnmarket sync --all` to send them.
+
+Cursor estimates use its dashboard API with a saved Cursor CLI login. This
+includes account usage from other machines. Credentials go only to Cursor.
+These estimates alone do not qualify for scoring.
 
 The collector reads Codex archives and compressed logs. Codex rollouts that record
 only a model alias, such as the auto-review subagent's `codex-auto-review`, take the
 model ccusage priced that session under, read from `ccusage codex session`.
 It counts reasoning once and restores OpenCode reasoning from the local database
 or legacy message files.
-If OpenCode details are unreadable for a day or change during the scan, that
-day's OpenCode rows use ccusage totals without receipts for missing rows only.
-Legacy message files older than the sync window are skipped. One warning names
-the affected days and sources. The server preserves existing rows. A later
-complete read can replace a fallback row within the normal backfill window.
-Pi receipts cover the assistant messages ccusage reports.
+OpenCode, Pi and other file-only sources remain available as local estimates.
+A receipt stream alone no longer qualifies a new upload.
 
 Compare reports over the same UTC dates. T3 Code can use another timezone, retain
-deleted transcripts, and price historical requests differently. Its custom account
-directories must also be supplied to this collector. Missing model prices produce
-a warning. Some Gemini and Antigravity reports omit tokens from model breakdowns.
-The collector recovers them when there is one model and warns when attribution is
-ambiguous. Pi tool and summary usage is not exposed by the pinned ccusage version.
+deleted transcripts, and price historical requests differently. For other agents,
+set any custom account directories explicitly. Missing model prices produce a
+warning. Some Gemini CLI reports omit tokens from model breakdowns. The collector
+recovers them for one model and warns when attribution is ambiguous.
 
 ## MCP tools
 
@@ -200,11 +220,13 @@ tokenburnmarket server, and they are off in CI.
 | variable | what it does |
 | --- | --- |
 | `TBM_SERVER` | the server to talk to, same as `--server` |
-| `TBM_CCUSAGE` | a local ccusage command to run instead of the tested `ccusage@20.0.41` |
+| `TBM_CCUSAGE` | a local ccusage command to run instead of the tested `ccusage@20.1.4` |
 | `CLAUDE_CONFIG_DIR` | comma-separated Claude Code config directories |
 | `CODEX_HOME` | comma-separated Codex homes, including archives or separate T3 accounts |
 | `OPENCODE_DATA_DIR` | comma-separated OpenCode data directories |
-| `ANTIGRAVITY_DATA_DIR` | comma-separated Antigravity data directories, including custom T3 profiles |
+| `ANTIGRAVITY_DATA_DIR` | comma-separated Antigravity data roots or conversation directories, replacing all defaults |
+| `T3CODE_HOME` | T3 Code home containing `userdata` or `dev`. Defaults to `~/.t3` |
+| `ORCA_USER_DATA_PATH` | additional Orca data root to search for Antigravity sessions |
 | `PI_AGENT_DIR` | comma-separated Pi session directories for ccusage |
 | `PI_CODING_AGENT_SESSION_DIR` | Pi session directory, used when `PI_AGENT_DIR` is absent |
 | `PI_CODING_AGENT_DIR` | Pi agent home, with usage under `sessions/` |
@@ -213,9 +235,9 @@ tokenburnmarket server, and they are off in CI.
 | `TBM_NO_UPDATE_CHECK` | set to anything to stop checking npm for a newer version |
 | `TBM_NO_AUTO_UPDATE` | set to anything to keep the daemon to a log line instead of updating itself |
 
-Receipt streams are supported for Claude Code, Codex, Grok, Pi, OpenCode, and Cursor. Grok receipts
-come from completed turns in `sessions/**/updates.jsonl`. Usage with a matching
-stream can be verified when it passes the server's checks.
+Receipt streams are supported for Claude Code, Codex, Grok, Pi, OpenCode, Antigravity, and Cursor. Grok receipts
+come from completed turns in `sessions/**/updates.jsonl`. Receipts help identify
+duplicates. New scores also require runtime or provider evidence.
 
 On macOS and Linux, `daemon install` preserves source directories from the current
 environment. Run it again after you change those directories. It does not copy API

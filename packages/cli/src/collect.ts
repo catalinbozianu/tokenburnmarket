@@ -24,9 +24,8 @@ export function shiftDay(day: string, days: number): string {
  * may have gained messages after the last run. Beyond that the watermark rules,
  * minus the backfill window.
  *
- * `--since N` reaches back N days and `--all` reads everything. Sending old
- * days is safe: the server adds the days it does not have, raises or corrects
- * the ones it has, and never lowers a day this machine has lost part of.
+ * `--since N` reaches back N days and `--all` reads everything for previews.
+ * Sync clips live uploads to the server's receipt-retention window.
  */
 export function windowStart(options: {
   now: Date;

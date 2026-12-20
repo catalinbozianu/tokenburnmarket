@@ -14,6 +14,7 @@ import type { DeviceConfig } from "./config.js";
 export type Fetch = typeof globalThis.fetch;
 
 export interface UsageWindow {
+  byMeasurement?: { source: "legacy" | "runtime" | "provider"; costUsd: number; tokens: number }[];
   costUsd: number;
   tokens: number;
 }

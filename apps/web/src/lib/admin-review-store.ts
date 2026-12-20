@@ -6,17 +6,18 @@
   `remintBuilderDay` over the mint store. A review therefore lands on exactly the
   numbers a Sync and the nightly cron would have produced, which is the point.
 */
-import { and, eq } from "drizzle-orm";
+import { and, eq, not } from "drizzle-orm";
 import { db } from "@/db";
 import { quarantineReviews, usageDays } from "@/db/schema";
 import type { AdminReviewStore, UsageKey } from "./admin-review";
 import { remintBuilderDay } from "./mint";
 import { drizzleMintStore } from "./mint-store";
 import { rollupBuilderDays } from "./sync";
-import { drizzleSyncStore } from "./sync-store";
+import { confirmedSynthetic, drizzleSyncStore } from "./sync-store";
 
 function keyMatches(key: UsageKey) {
   return and(
+    not(confirmedSynthetic),
     eq(usageDays.deviceId, key.deviceId),
     eq(usageDays.day, key.day),
     eq(usageDays.provider, key.provider),
@@ -50,7 +51,7 @@ export const drizzleAdminReviewStore: AdminReviewStore = {
     await db
       .update(usageDays)
       .set({ trustLevel, checkedAt: new Date() })
-      .where(keyMatches(key));
+      .where(and(keyMatches(key), eq(usageDays.trustLevel, "quarantined")));
   },
 
   async recomputeBuilderDay(builderId, day) {
