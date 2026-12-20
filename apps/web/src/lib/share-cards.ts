@@ -7,6 +7,7 @@
 */
 import { METRIC_LABELS, PERIOD_LABELS, type Metric, type Period } from "./leaderboard";
 import { formatTokens, type LeaguePeriod, type LeagueTeam } from "./league";
+import { formatPriceCents } from "./markets";
 import { SITE_HOST } from "./site-url";
 
 export interface ShareRow {
@@ -79,7 +80,7 @@ export function formatCount(value: number): string {
 
 /** Prices read as cents, the way the Market page quotes them. */
 export function formatCents(price: number): string {
-  return `${Math.round(price * 100)}¢`;
+  return formatPriceCents(price, 0);
 }
 
 export interface ProfileCardInput {

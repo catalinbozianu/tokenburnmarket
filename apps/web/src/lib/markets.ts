@@ -95,14 +95,21 @@ export function normalizeShareAmount(input: string | number | null | undefined):
   return { ok: true, value: rounded };
 }
 
-/** Prices read as cents, the way a prediction market is quoted. Always two digits. */
-export function formatPriceCents(price: number): string {
-  return `${(price * 100).toFixed(1)}¢`;
+/** Preserve the difference between long odds and a certain outcome at display precision. */
+function quoteLabel(price: number, precision: 0 | 1): string {
+  const step = precision ? 0.1 : 1;
+  const value = price * 100;
+  if (value > 0 && value < step) return `<${step}`;
+  if (value < 100 && value > 100 - step) return `>${100 - step}`;
+  return value.toFixed(precision);
 }
 
-/** The same price as a probability, for the bar label. */
-export function formatProbability(price: number): string {
-  return `${Math.round(price * 100)}%`;
+export function formatPriceCents(price: number, precision: 0 | 1 = 1): string {
+  return `${quoteLabel(price, precision)}¢`;
+}
+
+export function formatProbability(price: number, precision: 0 | 1 = 0): string {
+  return `${quoteLabel(price, precision)}%`;
 }
 
 const SCOPE_LABELS: Record<MarketScope, string> = {

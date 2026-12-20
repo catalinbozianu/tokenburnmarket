@@ -5,7 +5,7 @@ import { PriceChart } from "@/components/markets/price-chart";
 import { Glyph } from "@/components/ui/glyph";
 import type { OutcomePrice, ViewerPosition } from "@/lib/market-queries";
 import type { PriceSample } from "@/lib/price-history";
-import { formatPriceCents } from "@/lib/markets";
+import { formatPriceCents, formatProbability } from "@/lib/markets";
 import { tradeAmount } from "@/lib/trade-allocation";
 import { placeTrade, type TradeState } from "./actions";
 import { TradeForm, type BuyRestriction } from "./trade-form";
@@ -59,7 +59,7 @@ export function MarketBook({ marketId, b, outcomes, winner, samples, initial, ho
                     </span>
                   </span>
                   <span className="type-data min-w-[4.3rem] text-right text-base font-semibold">
-                    {tradable ? `${(item.price * 100).toFixed(1)}%` : formatPriceCents(item.price)}
+                    {tradable ? formatProbability(item.price, 1) : formatPriceCents(item.price)}
                   </span>
                 </button>
               </li>

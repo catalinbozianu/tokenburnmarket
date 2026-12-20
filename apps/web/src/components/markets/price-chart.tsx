@@ -2,7 +2,7 @@
 
 import { useChartCursor } from "@/components/ui/use-chart-cursor";
 import { Glyph } from "@/components/ui/glyph";
-import { formatPriceCents } from "@/lib/markets";
+import { formatPriceCents, formatProbability } from "@/lib/markets";
 import type { OutcomePrice } from "@/lib/market-queries";
 import type { PriceSample } from "@/lib/price-history";
 
@@ -34,7 +34,7 @@ export function PriceChart({ outcomes, samples, selected, hasTrades }: {
         <span className="type-data text-[.72rem] text-subtle">{stamp ? `${time.format(new Date(stamp))} UTC` : "Before first displayed trade"}</span>
       </div>
       <p className="mt-1 flex items-baseline gap-3">
-        <span className="text-[2.4rem] leading-tight font-semibold tracking-[-.05em]">{(price(active) * 100).toFixed(1)}%</span>
+        <span className="text-[2.4rem] leading-tight font-semibold tracking-[-.05em]">{formatProbability(price(active), 1)}</span>
         <span className={`type-data text-sm ${delta >= 0 ? "text-won" : "text-ember"}`}>{delta > 0 ? "+" : ""}{delta.toFixed(1)} pp</span>
       </p>
       <div className="relative mt-6 mr-10 mb-6 ml-1 h-40 cursor-crosshair touch-pan-y sm:h-52"

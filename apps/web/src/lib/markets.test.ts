@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_OUTCOMES,
+  formatPriceCents,
+  formatProbability,
   normalizeClosesAt,
   normalizeOutcomeLabels,
   normalizeQuestion,
@@ -79,4 +81,16 @@ describe("normalizeShareAmount", () => {
     expect(normalizeShareAmount(-5).ok).toBe(false);
     expect(normalizeShareAmount(100_001).ok).toBe(false);
   });
+});
+
+it("keeps live long odds distinct from exact zero and one", () => {
+  expect(formatProbability(0.999748)).toBe(">99%");
+  expect(formatProbability(0.0000504)).toBe("<1%");
+  expect(formatProbability(0.999748, 1)).toBe(">99.9%");
+  expect(formatProbability(0.0000504, 1)).toBe("<0.1%");
+  expect(formatPriceCents(0.999748)).toBe(">99.9¢");
+  expect(formatPriceCents(0.0000504)).toBe("<0.1¢");
+  expect(formatPriceCents(0.125)).toBe("12.5¢");
+  expect(formatProbability(0)).toBe("0%");
+  expect(formatProbability(1)).toBe("100%");
 });
