@@ -237,7 +237,9 @@ npm publish
 `prepublishOnly` runs check, test and build first. Bump `version` in
 `package.json` before, and `npm pack --dry-run` prints what would ship.
 
-MIT licensed.
+Licensed under the MIT + NO CLAUDE License (`MITNC-1.0`), see
+[`LICENSE`](https://github.com/formidable-oss/tokenburnmarket/blob/main/LICENSE).
+Versions published before the switch stay available under the MIT License.
 
 ### Process lifecycle
 

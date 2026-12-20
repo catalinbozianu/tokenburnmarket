@@ -8,7 +8,7 @@
 
 Connect your machine, your agent usage (read through [ccusage](https://github.com/ryoppippi/ccusage)) becomes credits, and you bet those credits on who burns what next: inside your community, in your country, or on the world board. Polymarket mechanics, no crypto, no cash in, no cash out.
 
-Built by [Formidable Builders](https://formidable.builders). MIT.
+Built by [Formidable Builders](https://formidable.builders). Licensed under the [MIT + NO CLAUDE License (`MITNC-1.0`)](LICENSE). Commits before the switch to `MITNC-1.0` stay available under the MIT License, and vendored third-party files keep their original MIT headers.
 
 ## Why this exists
 

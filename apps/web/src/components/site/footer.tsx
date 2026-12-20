@@ -11,7 +11,7 @@ export function SiteFooter() {
           <Link className="hover:text-foreground" href="/docs">Docs</Link>
           <a className="hover:text-foreground" href="https://github.com/formidable-oss/tokenburnmarket">GitHub</a>
           <a className="hover:text-foreground" href="https://formidable.builders">Formidable Builders</a>
-          <span>MIT</span>
+          <span>MITNC-1.0</span>
         </span>
       </div>
     </footer>
