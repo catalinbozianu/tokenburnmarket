@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
+import { Glyph } from "@/components/ui/glyph";
 import { NewCommunityForm } from "./new-community-form";
 
 export const metadata: Metadata = {
@@ -12,27 +14,18 @@ export const metadata: Metadata = {
 export default async function NewCommunityPage() {
   const session = await auth();
   if (!session?.user?.id) redirect("/signin?next=/communities/new");
-
   return (
-    <section className="mx-auto grid max-w-[1200px] gap-10 px-4 pb-24 pt-14 sm:px-6 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16 lg:px-12">
+    <div className="shell page grid items-start gap-8 lg:grid-cols-[1fr_1.15fr] lg:gap-16">
       <div>
-        <p className="type-label">new community</p>
-        <h1 className="type-title mt-3">Start a group.</h1>
-        <p className="mt-3 max-w-[46ch] text-[0.95rem] text-muted">
-          You own it. People join with the invite link, and you can rotate that link or remove
-          someone at any time.
-        </p>
-        <NewCommunityForm />
+        <Link href="/communities" className="eyebrow mb-4 hover:underline"><Glyph name="back" size={16} />Community league</Link>
+        <h1 className="type-title">Start a community</h1>
+        <p className="page-intro">Invite builders to your own leaderboard and prediction markets. You control who can open markets and who stays on the team.</p>
+        <div className="mt-8 border-l-2 border-primary pl-5">
+          <h2 className="type-heading">Ready to compete?</h2>
+          <p className="mt-2 max-w-[42ch] text-sm text-muted">Public teams enter the league. Each builder can score for one team at a time, starting on their first full day.</p>
+        </div>
       </div>
-
-      <aside className="rounded-(--radius-panel) border border-border bg-surface p-6 sm:p-8 lg:mt-16">
-        <h2 className="type-label">what you get</h2>
-        <ul className="mt-4 space-y-3 text-[0.95rem] text-muted">
-          <li>A page at /c/your-slug with the member list and their trust badges.</li>
-          <li>An invite link that only members can see.</li>
-          <li>Community leaderboards and markets as those ship.</li>
-        </ul>
-      </aside>
-    </section>
+      <NewCommunityForm />
+    </div>
   );
 }

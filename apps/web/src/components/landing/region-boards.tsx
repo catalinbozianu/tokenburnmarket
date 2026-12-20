@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { BoardTable } from "@/components/leaderboard/board-table";
+import { BoardTable, formatBoardTotal } from "@/components/leaderboard/board-table";
 import type { BoardRow, Metric } from "@/lib/leaderboard";
 
 /*
@@ -16,8 +16,8 @@ export interface RegionBoardPreview {
   slug: string;
   name: string;
   rows: BoardRow[];
-  /** The scope total, already formatted, such as "$48,210 this week". */
-  caption: string;
+  /** Includes all ranked builders, even when only the leaders are displayed. */
+  total: number;
 }
 
 export function RegionBoards({
@@ -36,7 +36,7 @@ export function RegionBoards({
   return (
     <div>
       <div
-        role="tablist"
+        role="group"
         aria-label="Region"
         className="flex flex-wrap gap-1 border-b border-border-faint"
       >
@@ -45,10 +45,9 @@ export function RegionBoards({
           return (
             <button
               key={b.slug}
-              role="tab"
               type="button"
-              aria-selected={selected}
-              aria-controls={`board-${b.slug}`}
+              aria-pressed={selected}
+              aria-controls="region-results"
               onClick={() => setActive(b.slug)}
               className={`relative -mb-px h-10 px-3 text-sm transition-colors ${
                 selected ? "text-foreground" : "text-muted hover:text-foreground"
@@ -66,12 +65,12 @@ export function RegionBoards({
         })}
       </div>
 
-      <div id={`board-${board.slug}`} role="tabpanel" className="mt-4">
+      <div id="region-results" className="mt-4">
         <BoardTable
           rows={board.rows}
           metric={metric}
           label={`${board.name} · ${season}`}
-          caption={board.caption}
+          caption={`${formatBoardTotal(board.total, metric)} ${season}`}
           showRankChange={false}
         />
       </div>

@@ -6,6 +6,7 @@
   PNG. Only og-card.tsx knows how a ShareCard is drawn.
 */
 import { METRIC_LABELS, PERIOD_LABELS, type Metric, type Period } from "./leaderboard";
+import { formatTokens, type LeaguePeriod, type LeagueTeam } from "./league";
 import { SITE_HOST } from "./site-url";
 
 export interface ShareRow {
@@ -13,11 +14,11 @@ export interface ShareRow {
   value: string;
   /** 0 to 1. Present only where a bar carries meaning, such as an Outcome price. */
   fill?: number;
-  /** Prices and forecasts are the one place cyan is allowed (DESIGN.md). */
-  tone?: "price" | "plain";
+  tone?: "price" | "rival";
 }
 
 export interface ShareCard {
+  artwork?: boolean;
   eyebrow?: string;
   headline: string;
   /** A single word inside the headline painted primary. One per card. */
@@ -93,7 +94,7 @@ export interface ProfileCardInput {
 export function profileCard(input: ProfileCardInput): ShareCard {
   const headline = `@${input.handle}`;
   return {
-    eyebrow: `builder · ${input.trust}`,
+    eyebrow: `builder · ${input.trust === "verified" ? "checked" : "reported"}`,
     headline,
     headlineSize: headlineFontSize(headline),
     subline: `Burns ${formatUsd(input.weekCostUsd)} this week on AI coding agents.`,
@@ -118,6 +119,7 @@ export interface MarketCardInput {
   /** "global", "community · formidable", "country · RO". */
   scopeLine: string;
   closesLine: string;
+  tradable: boolean;
   outcomes: readonly { label: string; price: number }[];
 }
 
@@ -138,8 +140,8 @@ export function marketCard(input: MarketCardInput): ShareCard {
     headline,
     headlineSize: headlineFontSize(headline),
     subline: "Play-money prediction market. A winning share pays 1 credit.",
-    panelTitle: "prices now",
-    live: true,
+    panelTitle: input.tradable ? "prices now" : "last prices",
+    live: input.tradable,
     rows: top,
     footer: input.closesLine,
     alt: `Market on tokenburnmarket: ${input.question}`,
@@ -153,7 +155,7 @@ export interface BoardCardInput {
   metric: Metric;
   /** Already ranked and already formatted by the board's own formatter. */
   rows: readonly { rank: number; handle: string; value: string }[];
-  /** Total of the metric over the rows shown, formatted. Omitted when it would read as zero. */
+  /** Total of the metric in this region or community, formatted. Omitted when it would read as zero. */
   total?: string;
   kind: "region" | "community";
 }
@@ -173,7 +175,7 @@ export function boardCard(input: BoardCardInput): ShareCard {
     subline:
       rows.length === 0
         ? "Nobody has burned here yet. Connect a machine and take rank one."
-        : `Who burns most ${season}${input.total ? `. ${input.total} between them.` : "."}`,
+        : `Who burns most ${season}${input.total ? `. ${input.total} across the board.` : "."}`,
     panelTitle: `top ${rows.length || CARD_BOARD_ROWS} by ${METRIC_LABELS[input.metric]}`,
     rows,
     footer: `${input.name} · ${season}`,
@@ -186,21 +188,41 @@ export function boardTitle(name: string, period: Period): string {
   return `${name} board · ${PERIOD_LABELS[period]}`;
 }
 
+type TeamScore = Pick<LeagueTeam, "name" | "score">;
+
+export function compareCard(a: TeamScore, b: TeamScore, period: LeaguePeriod): ShareCard {
+  const top = Math.max(a.score, b.score);
+  const lead = Math.abs(a.score - b.score);
+  const leader = a.score > b.score ? a : b;
+  return {
+    eyebrow: `community league · this ${period}`,
+    headline: "Head to head",
+    accent: "head",
+    headlineSize: 84,
+    subline: lead
+      ? `${truncate(leader.name, 32)} leads by ${formatTokens(lead)} ${lead === 1 ? "point" : "points"}.`
+      : top ? "Both teams are tied." : "The first point is up for grabs.",
+    panelTitle: "league points",
+    rows: [a, b].map((team) => ({
+      label: truncate(team.name, 22),
+      value: formatTokens(team.score),
+      fill: top ? team.score / top : 0,
+      tone: team === b ? "rival" : undefined,
+    })),
+    footer: `${SITE_HOST}/compare`,
+    alt: `Community league this ${period}. ${a.name} (${formatCount(a.score)}) vs ${b.name} (${formatCount(b.score)}).`,
+  };
+}
+
 /** The default card, for the landing page and anything without one of its own. */
 export function siteCard(): ShareCard {
   return {
-    headline: "Bet your burn.",
-    accent: "burn",
-    headlineSize: headlineFontSize("Bet your burn."),
-    subline: "Your agent usage becomes credits. Credits become bets on who burns what next.",
-    panelTitle: "live · this week",
-    live: true,
-    rows: [
-      { label: "@alex", value: "42¢", fill: 0.42, tone: "price" },
-      { label: "@theo", value: "31¢", fill: 0.31, tone: "price" },
-      { label: "@mira", value: "19¢", fill: 0.19, tone: "price" },
-    ],
-    footer: "Play money. Real bragging rights.",
-    alt: "tokenburnmarket. Bet your burn.",
+    headline: "Who burns the most tokens?",
+    accent: "tokens?",
+    headlineSize: 76,
+    subline: "Climb the world leaderboard and race other communities with your team.",
+    artwork: true,
+    footer: "AI coding leaderboard",
+    alt: "Who burns the most tokens? · tokenburnmarket",
   };
 }

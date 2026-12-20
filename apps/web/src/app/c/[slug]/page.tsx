@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
-import Image from "next/image";
+import { Avatar, Emblem } from "@/components/ui/avatar";
+import { Glyph } from "@/components/ui/glyph";
+import { SectionHead } from "@/components/ui/page";
 import Link from "next/link";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
@@ -11,10 +13,11 @@ import { GitHubIcon } from "@/components/ui/icons";
 import { CommandLine } from "@/components/ui/command-line";
 import { inviteUrl } from "@/lib/communities";
 import { communityBySlug, membersOf } from "@/lib/community-queries";
-import { MarketList } from "@/components/markets/market-list";
+import { MarketCard } from "@/components/markets/market-card";
 import { BOARD_PREVIEW_LIMIT } from "@/lib/leaderboard-queries";
 import { openMarketsForCommunity } from "@/lib/market-queries";
-import { builderTrustLevel } from "@/lib/trust";
+import { compareHref, formatTokens } from "@/lib/league";
+import { publicLeague } from "@/lib/league-queries";
 import { removeMember, rotateInvite, setMembersCanCreateMarkets } from "./actions";
 
 /*
@@ -55,10 +58,12 @@ export default async function CommunityPage({ params }: PageProps<"/c/[slug]">) 
   const community = await communityBySlug(slug);
   if (!community) notFound();
 
-  const [session, members, openMarkets] = await Promise.all([
+  const now = new Date();
+  const [session, members, openMarkets, league] = await Promise.all([
     auth(),
     membersOf(community.id),
     openMarketsForCommunity(community.id),
+    community.visibility === "public" ? publicLeague("week", now) : null,
   ]);
   const viewerId = session?.user?.id ?? null;
   const viewerIsMember = Boolean(viewerId && members.some((m) => m.id === viewerId));
@@ -66,194 +71,138 @@ export default async function CommunityPage({ params }: PageProps<"/c/[slug]">) 
   // The invite code never reaches a non-member's HTML, so the origin is only needed here.
   const invite = viewerIsMember ? inviteUrl(await requestOrigin(), community.inviteCode) : null;
 
+  const team = league?.teams.find((entry) => entry.slug === community.slug);
+  const canCreate = viewerIsMember && (community.marketsMembersCanCreate || viewerIsOwner);
   return (
-    <section className="mx-auto max-w-[1200px] px-4 pb-24 pt-14 sm:px-6 lg:px-12">
-      <header className="flex flex-wrap items-end justify-between gap-6">
-        <div>
-          <p className="type-label flex items-center gap-2">
-            community
-            {community.visibility === "unlisted" ? <Badge tone="neutral">unlisted</Badge> : null}
-          </p>
-          <h1 className="type-title mt-3">{community.name}</h1>
-          <p className="type-data mt-2 text-[0.8rem] text-subtle">
-            /c/{community.slug} · started {dateFormat.format(community.createdAt)}
-          </p>
-          {community.bio ? (
-            <p className="mt-4 max-w-[52ch] text-[0.95rem] text-muted">{community.bio}</p>
-          ) : null}
+    <div className="shell page">
+      <Link href="/communities" className="eyebrow mb-5 hover:underline"><Glyph name="back" size={16} />Community league</Link>
+      <header className="flex flex-wrap items-center justify-between gap-6">
+        <div className="flex min-w-0 items-center gap-4">
+          <Emblem seed={community.slug} size={66} />
+          <div className="min-w-0">
+            <h1 className="type-title">{community.name}</h1>
+            <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted">
+              {members.length} {members.length === 1 ? "member" : "members"} · Since {dateFormat.format(community.createdAt)}
+              {community.visibility === "unlisted" && <Badge>Unlisted</Badge>}
+            </p>
+          </div>
         </div>
-        <div className="text-right">
-          <p className="type-label">members</p>
-          <p className="type-data mt-1 text-[1.6rem] leading-none tabular-nums text-primary">
-            {members.length}
-          </p>
+        <div className="flex flex-wrap gap-2">
+          {team && league && league.teams.length > 1 && <Button as={Link} href={compareHref(community.slug)}>
+            <Glyph name="versus" />Compare teams
+          </Button>}
+          <Button as={Link} href="#invite" variant="secondary">
+            <Glyph name="users" />{viewerIsMember ? "Invite builders" : "How to join"}
+          </Button>
         </div>
       </header>
+      {community.bio && <p className="page-intro wrap-anywhere">{community.bio}</p>}
 
-      <div className="signal-rail my-10" aria-hidden />
+      {team && (
+        <div className="panel mt-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-5 sm:px-7">
+          <div className="flex items-center gap-3">
+            <Glyph name="trophy" size={26} className="text-primary" />
+            <div>
+              <p className="type-label">Weekly league rank</p>
+              <p className="type-heading mt-1">{team.rank ? `#${team.rank}` : "Unranked"}</p>
+            </div>
+          </div>
+          <div>
+            <p className="type-label">Team score</p>
+            <p className="type-heading mt-1 text-primary-text">{formatTokens(team.score)}</p>
+          </div>
+          <div>
+            <p className="type-label">Active builders</p>
+            <p className="type-heading mt-1">{team.active} <span className="text-subtle">/ {team.members}</span></p>
+          </div>
+          <p className="max-w-[35ch] text-sm text-muted">Each day the top three builders score up to 100M tokens apiece. <Link href="/docs/competition" className="text-foreground underline">League rules</Link></p>
+        </div>
+      )}
 
-      <div className="mb-4 flex items-baseline justify-between gap-4">
-        <h2 className="type-label">board</h2>
-        <Link
-          href={`/c/${community.slug}/leaderboard`}
-          className="text-sm text-primary-text hover:underline"
-        >
-          Full board
-        </Link>
-      </div>
-      <CommunityBoard
-        community={community}
-        query={{ period: "week", metric: "cost" }}
-        limit={BOARD_PREVIEW_LIMIT}
-      />
+      <section className="mt-10">
+        <SectionHead title="Top builders this week" icon="flame" href={`/c/${community.slug}/leaderboard`} action="Full board" />
+        <CommunityBoard community={community} query={{ period: "week", metric: "tokens" }} limit={BOARD_PREVIEW_LIMIT} />
+      </section>
 
-      <div className="signal-rail my-10" aria-hidden />
+      <section className="mt-10">
+        <SectionHead icon="market" title="Community markets" action="Open a market"
+          href={canCreate ? `/markets/new?community=${community.slug}` : undefined} />
+        {openMarkets.length ? (
+          <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+            {openMarkets.map((market) => <MarketCard key={market.id} market={market} now={now} />)}
+          </div>
+        ) : <p className="text-muted">No markets are open here. {canCreate ? "Pick a question to get started." : "Check back when the next one opens."}</p>}
+      </section>
 
-      <div className="grid gap-4 lg:grid-cols-[1.2fr_0.8fr] lg:gap-8">
-        <div className="rounded-(--radius-panel) border border-border bg-surface">
-          <div className="flex items-center justify-between px-5 py-4 sm:px-6">
-            <h2 className="type-label">member list</h2>
-            <span className="type-label text-subtle">trust</span>
+      <div className="mt-10 grid items-start gap-6 lg:grid-cols-[1.25fr_1fr]">
+        <section className="panel min-w-0 overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
+            <h2 className="type-heading">Members</h2>
+            <Link href="/docs/verification" className="text-sm text-muted hover:text-primary-text">Latest active day</Link>
           </div>
           <ul>
-            {members.map((member) => {
-              const trust = builderTrustLevel(member);
-              return (
-                <li
-                  key={member.id}
-                  className="flex min-w-0 flex-wrap items-center gap-3 border-t border-border-faint px-5 py-3 sm:px-6"
-                >
-                  {member.avatarUrl ? (
-                    <Image
-                      src={member.avatarUrl}
-                      alt=""
-                      width={28}
-                      height={28}
-                      className="rounded-full border border-border"
-                      unoptimized
-                    />
-                  ) : (
-                    <span className="h-7 w-7 rounded-full border border-border bg-surface-sunken" />
+            {members.map((member) => (
+              <li key={member.id} className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border-faint px-4 py-3 sm:gap-3 sm:px-6">
+                <Link href={`/@${member.handle}`} className="flex min-w-0 items-center gap-2 text-sm font-medium hover:text-primary-text">
+                  <Avatar handle={member.handle} url={member.avatarUrl} size={28} />
+                  <span className="truncate">@{member.handle}</span>
+                </Link>
+                {member.role === "owner" && <Badge>Owner</Badge>}
+                <span className="ml-auto flex items-center gap-3">
+                  {member.latestTrust ? (
+                    <Badge tone={member.latestTrust}>{member.latestTrust === "verified" ? "Checked" : "Reported"}</Badge>
+                  ) : <span className="text-xs text-subtle">No activity</span>}
+                  {viewerIsOwner && member.role !== "owner" && (
+                    <form action={removeMember}>
+                      <input type="hidden" name="slug" value={community.slug} />
+                      <input type="hidden" name="builderId" value={member.id} />
+                      <button type="submit" className="min-h-10 text-xs text-subtle hover:text-destructive" aria-label={`Remove @${member.handle}`}>Remove</button>
+                    </form>
                   )}
-                  <Link
-                    href={`/@${member.handle}`}
-                    className="type-data min-w-0 break-words text-[0.9rem] hover:text-primary-text"
-                  >
-                    {member.handle}
-                  </Link>
-                  {member.role === "owner" ? <Badge tone="neutral">owner</Badge> : null}
-                  <span className="ml-auto flex items-center gap-3">
-                    <Badge tone={trust}>{trust}</Badge>
-                    {viewerIsOwner && member.role !== "owner" ? (
-                      <form action={removeMember}>
-                        <input type="hidden" name="slug" value={community.slug} />
-                        <input type="hidden" name="builderId" value={member.id} />
-                        <button
-                          type="submit"
-                          className="type-label text-[0.7rem] text-subtle hover:text-[color:var(--destructive)]"
-                        >
-                          remove
-                        </button>
-                      </form>
-                    ) : null}
-                  </span>
-                </li>
-              );
-            })}
+                </span>
+              </li>
+            ))}
           </ul>
-          <p className="border-t border-border-faint px-5 py-4 text-[0.85rem] text-subtle sm:px-6">
-            Verified means signed and plausible. Not proof.
-          </p>
-        </div>
+        </section>
 
-        <div className="rounded-(--radius-panel) border border-border bg-surface p-6 sm:p-8">
+        <aside id="invite" className="panel min-w-0 p-5 sm:p-6">
           {invite ? (
             <>
-              <h2 className="type-label">invite link</h2>
-              <p className="mt-4 text-[0.95rem] text-muted">
-                Anyone with this link can join. Only members can see it.
-              </p>
-              <div className="mt-4">
-                <CommandLine command={invite} prompt={null} />
-              </div>
-              {viewerIsOwner ? (
-                <form action={rotateInvite} className="mt-6">
-                  <input type="hidden" name="slug" value={community.slug} />
-                  <Button type="submit" variant="secondary">
-                    Rotate invite code
-                  </Button>
-                  <p className="mt-3 text-[0.85rem] text-subtle">
-                    Rotating makes the old link stop working. Nobody already in is removed.
-                  </p>
-                </form>
-              ) : null}
+              <h2 className="type-heading">Invite builders</h2>
+              <p className="mt-3 mb-4 text-sm text-muted">Anyone with this link can join. Share it with your team.</p>
+              <CommandLine command={invite} prompt={null} />
             </>
           ) : (
             <>
-              <h2 className="type-label">joining</h2>
-              <p className="mt-4 text-[0.95rem] text-muted">
-                This community is invite only. Ask a member for their link, then follow it while
-                signed in.
-              </p>
-              {viewerId ? null : (
-                <Button
-                  as={Link}
-                  href={`/signin?next=/c/${community.slug}`}
-                  variant="secondary"
-                  className="mt-6"
-                >
-                  <GitHubIcon />
-                  Sign in with GitHub
+              <h2 className="type-heading">Join this community</h2>
+              <p className="mt-3 text-sm text-muted">Ask a member for an invite link. Open it while signed in to join the team and trade in its markets.</p>
+              {!viewerId && (
+                <Button as={Link} href={`/signin?next=/c/${community.slug}`} variant="secondary" className="mt-5">
+                  <GitHubIcon />Sign in with GitHub
                 </Button>
               )}
             </>
           )}
-
-        </div>
+          {viewerIsOwner && (
+            <details className="group mt-5 border-t border-border pt-3">
+              <summary className="flex min-h-10 list-none items-center justify-between text-sm font-medium">
+                Owner settings<Glyph name="down" className="group-open:rotate-180" />
+              </summary>
+              <form action={rotateInvite} className="mt-4">
+                <input type="hidden" name="slug" value={community.slug} />
+                <p className="mb-3 text-sm text-muted">Rotating the code disables the current link. Members keep their places.</p>
+                <Button type="submit" variant="secondary">Rotate invite code</Button>
+              </form>
+              <form action={setMembersCanCreateMarkets} className="mt-6">
+                <input type="hidden" name="slug" value={community.slug} />
+                <input type="hidden" name="allow" value={community.marketsMembersCanCreate ? "false" : "true"} />
+                <p className="mb-3 text-sm text-muted">{community.marketsMembersCanCreate ? "Any member can open a market." : "Only you can open a market."}</p>
+                <Button type="submit" variant="secondary">{community.marketsMembersCanCreate ? "Restrict to owner" : "Let members open markets"}</Button>
+              </form>
+            </details>
+          )}
+        </aside>
       </div>
-
-      <div className="signal-rail my-10" aria-hidden />
-
-      <section aria-labelledby="community-markets">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <h2 className="type-label" id="community-markets">
-            markets
-          </h2>
-          {viewerIsMember && (community.marketsMembersCanCreate || viewerIsOwner) ? (
-            <Link href="/markets/new" className="type-label text-subtle hover:text-foreground">
-              open a market
-            </Link>
-          ) : null}
-        </div>
-        {viewerIsOwner ? (
-          <form action={setMembersCanCreateMarkets} className="mt-4 flex flex-wrap items-center gap-4">
-            <input type="hidden" name="slug" value={community.slug} />
-            <input
-              type="hidden"
-              name="allow"
-              value={community.marketsMembersCanCreate ? "false" : "true"}
-            />
-            <p className="text-[0.9rem] text-muted">
-              {community.marketsMembersCanCreate
-                ? "Any member can open a market here."
-                : "Only you can open a market here."}
-            </p>
-            <Button type="submit" variant="secondary">
-              {community.marketsMembersCanCreate ? "Restrict to owner" : "Let members open markets"}
-            </Button>
-          </form>
-        ) : null}
-        {openMarkets.length === 0 ? (
-          <p className="mt-4 max-w-[52ch] text-[0.95rem] text-muted">
-            No open markets here yet.{" "}
-            {viewerIsMember ? "Open one and the group can trade it." : "Members can open one."}
-          </p>
-        ) : (
-          <div className="mt-4">
-            <MarketList markets={openMarkets} />
-          </div>
-        )}
-      </section>
-    </section>
+    </div>
   );
 }

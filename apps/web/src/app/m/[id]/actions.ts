@@ -9,7 +9,7 @@ import { executeTrade } from "@/lib/trade-store";
   The one write on the Market page. It re-prices the trade server side against
   the locked book, so the preview the browser drew is only ever an offer: if the
   book moved against the trader by more than the tolerance, the trade is refused
-  and the new price comes back for them to accept.
+  and the book is refreshed for a new preview.
 */
 
 export type TradeState = {
@@ -21,8 +21,6 @@ export type TradeState = {
     credits: number;
     averagePrice: number;
   };
-  /** On `price_moved`, what the book gives now. Submitting again accepts it. */
-  offered?: { averagePrice: number; credits: number };
 };
 
 const signedOut: TradeState = { status: "error", message: "Sign in again to trade." };
@@ -30,36 +28,43 @@ const signedOut: TradeState = { status: "error", message: "Sign in again to trad
 export async function placeTrade(_previous: TradeState, formData: FormData): Promise<TradeState> {
   const session = await auth();
   if (!session?.user?.id) return signedOut;
+  if (formData.get("viewerId") !== session.user.id) {
+    return { status: "error", message: "Your account changed. Reload this market and review the trade." };
+  }
 
   const marketId = formData.get("marketId")?.toString() ?? "";
   const outcomeId = formData.get("outcomeId")?.toString() ?? "";
-  const side = formData.get("side")?.toString() === "sell" ? "sell" : "buy";
+  const side = formData.get("side");
+  if (side !== "buy" && side !== "sell") return { status: "error", message: "Choose buy or sell." };
   const shares = normalizeShareAmount(formData.get("shares")?.toString());
   if (!shares.ok) return { status: "error", message: shares.error };
 
-  const previewAveragePrice = Number(formData.get("previewAveragePrice")?.toString() ?? "0");
+  const previewAveragePrice = Number(formData.get("previewAveragePrice"));
+  const maxCredits = Number(formData.get("maxCredits"));
+  if (!(previewAveragePrice > 0 && previewAveragePrice <= 1) ||
+      (side === "buy" && (!Number.isFinite(maxCredits) || maxCredits <= 0))) {
+    return { status: "error", message: "Check the amount and review a fresh quote." };
+  }
 
   const result = await executeTrade(session.user.id, marketId, {
     outcomeId,
     side,
     shares: shares.value,
-    previewAveragePrice: Number.isFinite(previewAveragePrice) ? previewAveragePrice : 0,
-    acceptSlippage: formData.get("acceptSlippage") === "on",
+    previewAveragePrice,
+    ...(side === "buy" ? { maxCredits } : {}),
+    acceptSlippage: false,
   });
 
   if (!result.ok) {
-    if (result.code === "price_moved" && result.quote) {
-      return {
-        status: "price_moved",
-        message: result.message,
-        offered: { averagePrice: result.quote.averagePrice, credits: result.quote.credits },
-      };
+    if (["price_moved", "market_closed", "insufficient_balance", "insufficient_shares", "not_a_member"].includes(result.code)) {
+      revalidatePath(`/m/${marketId}`);
     }
-    return { status: "error", message: result.message };
+    return { status: result.code === "price_moved" ? "price_moved" : "error", message: result.message };
   }
 
   revalidatePath(`/m/${marketId}`);
   revalidatePath("/markets");
+  revalidatePath("/");
   return {
     status: "filled",
     filled: {

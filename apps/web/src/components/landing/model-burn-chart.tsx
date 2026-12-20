@@ -1,18 +1,7 @@
 "use client";
 
-/*
-  Usage per model over the current Season, as a running total in stepped lines.
-  A day's Usage is one number, so each day is one flat step and the riser is
-  the burn of that day. A slope between two days would be a claim nobody made,
-  which is the same reason the price chart is stepped.
-
-  The leader is yellow, with the ember at its tip. The other lines are gray.
-  Each line ends in a label with its total and its model, so the labels are
-  the ranking and the chart needs no legend.
-
-  Pointing at a day moves the labels to the totals up to that day. One tab
-  stop plus the arrow keys does the same for a keyboard.
-*/
+/** Running token totals by UTC day. Arrow keys and pointer tracking share the same active day. */
+import { Glyph } from "@/components/ui/glyph";
 import Link from "next/link";
 import { useState } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
@@ -26,9 +15,6 @@ const LABEL_OVERHANG_PX = 10;
 
 /* The plot and the day axis below it share these columns: the plot, then the labels. */
 const COLUMNS = "grid grid-cols-[minmax(0,1fr)_7.25rem] min-[480px]:grid-cols-[minmax(0,1fr)_8.75rem]";
-
-/* Gray lines fade a little with each place, so a crossing stays readable. */
-const TRAIL_OPACITY = [1, 0.8, 0.62, 0.5];
 
 const WIPE_STEP_MS = 45;
 const WIPE_MAX_MS = 900;
@@ -104,24 +90,16 @@ export function ModelBurnChart({ data }: { data: ModelBurnChartData }) {
   return (
     <section aria-labelledby="model-burn-chart">
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-        <h2 id="model-burn-chart" className="type-heading">
-          Models burning {data.season}.
+        <h2 id="model-burn-chart" className="type-heading flex items-center gap-2.5">
+          <Glyph name="chip" size={22} className="text-primary" /> Model usage {data.season}
         </h2>
         <p className="type-data flex items-center gap-2 text-[0.8rem] text-muted">
-          {data.live ? (
-            <>
-              <span aria-hidden className="ember-pulse size-1.5 rounded-full bg-ember" />
-              <span>live</span>
-            </>
-          ) : null}
+          {data.days.length > 0 && <span>Through {formatDay(data.days[data.days.length - 1])}</span>}
           <span className="text-foreground">{data.total}</span>
         </p>
       </div>
 
-      <div className="relative mt-6 p-4 sm:p-5">
-        {/* Two open corners, never a full box: the same frame as the mark. */}
-        <span aria-hidden className="absolute left-0 top-0 size-6 border-l-2 border-t-2 border-foreground/50" />
-        <span aria-hidden className="absolute bottom-0 right-0 size-6 border-b-2 border-r-2 border-foreground/50" />
+      <div className="panel relative mt-5 p-4 py-8 sm:px-7 sm:py-10">
 
         {leader ? (
           <>
@@ -191,8 +169,8 @@ export function ModelBurnChart({ data }: { data: ModelBurnChartData }) {
                             fill="none"
                             vectorEffect="non-scaling-stroke"
                             strokeWidth={place === 0 ? 2 : 1.5}
-                            style={{ stroke: place === 0 ? "var(--primary)" : "var(--muted-foreground)" }}
-                            strokeOpacity={place === 0 ? 1 : (TRAIL_OPACITY[place - 1] ?? 0.5)}
+                            style={{ stroke: `var(--series-${place})` }}
+                            strokeOpacity={place === 0 ? 1 : .85}
                           />
                         );
                       })
@@ -212,9 +190,8 @@ export function ModelBurnChart({ data }: { data: ModelBurnChartData }) {
                     }}
                   >
                     <span
-                      className={`absolute -left-1 -top-1 block size-2 ${
-                        place === 0 ? "ember-pulse bg-ember" : "bg-muted"
-                      }`}
+                      className="absolute -left-1 -top-1 block size-2"
+                      style={{ background: `var(--series-${place})` }}
                     />
                   </span>
                 ))}
@@ -225,7 +202,7 @@ export function ModelBurnChart({ data }: { data: ModelBurnChartData }) {
                   <li
                     key={line.model}
                     className="rise absolute inset-x-0 pl-3 min-[480px]:pl-3.5"
-                    style={{ ...afterWipe, top: tops[place] }}
+                    style={{ ...afterWipe, top: tops[place], color: `var(--series-${place})` }}
                   >
                     <span className="type-data block text-[0.88rem] leading-tight">{line.values[active]}</span>
                     <span className="block truncate text-[0.72rem] leading-tight text-muted" title={line.label}>

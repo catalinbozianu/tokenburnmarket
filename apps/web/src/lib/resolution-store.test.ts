@@ -1,14 +1,13 @@
 /*
-  The one resolution test that needs a real database, because what it checks is
-  a database guarantee: a settled Market's ledger rows and the balances they
-  produce agree, and settling the same Market twice writes nothing the second
-  time.
+  Check atomic market creation, verified snapshots and idempotent payouts
+  against Postgres. All fixtures belong to this suite's temporary accounts.
 
   It runs against the dev Neon database and skips itself when DATABASE_URL is
   absent, so CI and a fresh clone stay green without one. Everything it creates
   is deleted afterwards, and it only ever touches its own Market: the run loop
   is not called here because closing Markets is a site-wide statement.
 */
+import { randomBytes } from "node:crypto";
 import { eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -25,9 +24,10 @@ const STARTING_CREDITS = 1000;
 
 describe.skipIf(!hasDatabase)("settling a market against the dev database", async () => {
   const { db } = await import("@/db");
-  const { builderDays, builders, creditLedger, markets, outcomes, positions } = await import(
-    "@/db/schema"
-  );
+  const { builderDays, builders, communities, creditLedger, devices, markets, outcomes, positions, quarantineReviews, usageDays } =
+    await import("@/db/schema");
+  const { planTemplateMarket } = await import("./market-templates");
+  const { insertMarket } = await import("./auto-markets-store");
   const { marketRef, planResolution } = await import("./resolution");
   const { drizzleResolutionStore } = await import("./resolution-store");
 
@@ -41,8 +41,8 @@ describe.skipIf(!hasDatabase)("settling a market against the dev database", asyn
 
   beforeAll(async () => {
     await db.insert(builders).values([
-      { id: ada, githubId: `test:${ada}`, handle: `resolve-ada-${suffix}` },
-      { id: ben, githubId: `test:${ben}`, handle: `resolve-ben-${suffix}` },
+      { id: ada, githubId: `test:${ada}`, handle: `resolve-ada-${suffix}`, country: "ZZ" },
+      { id: ben, githubId: `test:${ben}`, handle: `resolve-ben-${suffix}`, country: "ZZ" },
     ]);
     await db.insert(creditLedger).values(
       [ada, ben].map((builderId) => ({
@@ -92,6 +92,90 @@ describe.skipIf(!hasDatabase)("settling a market against the dev database", asyn
     await db.delete(markets).where(eq(markets.id, marketId));
     await db.delete(builderDays).where(inArray(builderDays.builderId, [ada, ben]));
     await db.delete(builders).where(inArray(builders.id, [ada, ben]));
+  });
+
+  it("creates one book under contention and counts only verified nonduplicate rows", async () => {
+    const communityId = crypto.randomUUID();
+    const name = `test-${suffix}`;
+    await db.insert(communities).values({
+      id: communityId, ownerId: ada, name, slug: name, inviteCode: crypto.randomUUID(),
+    });
+    const scope = { kind: "community" as const, communityId, communityName: name };
+    const plan = planTemplateMarket({
+      params: { template: "top_burner", period: PERIOD, scope },
+      members: [{ builderId: ada, handle: "ada" }, { builderId: ben, handle: "ben" }],
+      audience: 2,
+    }, new Date("2026-01-05T00:05:00Z"));
+    if (!plan.ok) throw new Error(plan.error);
+    const results = await Promise.all([insertMarket(plan.value, ada), insertMarket(plan.value, ben)]);
+    expect(results.filter((row) => row.created)).toHaveLength(1);
+    expect(results[0].id).toBe(results[1].id);
+    if (!results[0].id) throw new Error("Missing same-community market");
+    const book = await db.select().from(outcomes).where(eq(outcomes.marketId, results[0].id));
+    expect(book).toHaveLength(2);
+
+    const [main, copy, rival] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    await db.insert(devices).values([main, copy, rival].map((id) => ({
+      id, builderId: id === rival ? ben : ada, name: "test", publicKey: id,
+      createdAt: new Date(id === rival ? "2025-11-02" : "2025-11-01"),
+    })));
+    await db.insert(builderDays).values({
+      builderId: ben, day: PERIOD.start, costUsd: 5, totalTokens: 9_000, trustLevelMin: "verified",
+    });
+    const fingerprint = () => randomBytes(32).toString("hex");
+    const base = {
+      receiptCount: 1, receiptFingerprint: fingerprint(),
+      measurement: "legacy" as const,
+      day: PERIOD.start, provider: "test", builderId: ada, deviceId: main, model: "a",
+      costUsd: 4, outputTokens: 10_000, trustLevel: "verified" as const,
+    };
+    await db.insert(usageDays).values([
+      base,
+      { ...base, deviceId: copy, duplicateOfDeviceId: main },
+      { ...base, model: "discarded", trustLevel: "quarantined",
+        quarantineReasons: [{ code: "confirmed_synthetic", message: "Final invalidation" }] },
+      { ...base, model: "excluded", trustLevel: "reported", costUsd: 10 },
+      { ...base, builderId: ben, deviceId: rival, model: "b", costUsd: 5,
+        outputTokens: 9_000, receiptFingerprint: fingerprint() },
+      // A receipt set claimed on another account cannot count again, even if copied with a new cost.
+      { ...base, builderId: ben, deviceId: rival, model: "replay", costUsd: 100 },
+      { ...base, model: "empty", receiptCount: 0, receiptFingerprint: null, costUsd: 100 },
+    ]);
+
+    // Neither builder is a current member. Membership changes cannot rewrite the contest.
+    const market = { id: results[0].id, params: plan.value.params, holdUntil: null, outcomes: book };
+    const snapshot = await drizzleResolutionStore.snapshotFor(market);
+    expect(snapshot.builders).toEqual(expect.arrayContaining([
+      expect.objectContaining({ builderId: ada, costUsd: 4, totalTokens: 10_000 }),
+      expect.objectContaining({ builderId: ben, costUsd: 5, totalTokens: 9_000 }),
+    ]));
+    expect(planResolution(market, snapshot, now)).toEqual({
+      kind: "resolve", winningOutcomeId: book.find((row) => row.label === "@ben")?.id,
+    });
+
+    const race = {
+      ...market,
+      params: {
+        template: "model_race", rulesVersion: 2, period: PERIOD, models: ["a", "b"], roster: [ada, ben],
+        scope: { kind: "country", country: "ZZ", countryName: "Test" },
+      },
+    };
+    // A profile move after opening cannot remove a runner from the race.
+    await db.update(builders).set({ country: "RO" }).where(eq(builders.id, ben));
+    const models = await drizzleResolutionStore.snapshotFor(race);
+    expect(models.models).toHaveLength(2);
+    expect(models.models).toContainEqual({ model: "a", totalTokens: 10_000, quarantined: false });
+
+    await db.insert(usageDays).values({ ...base, model: "review", trustLevel: "quarantined" });
+    for (const contest of [market, race]) {
+      const held = await drizzleResolutionStore.snapshotFor(contest);
+      expect(planResolution(contest, held, now).kind).toBe("hold");
+    }
+    await db.insert(quarantineReviews).values({
+      deviceId: main, day: PERIOD.start, provider: base.provider, model: "review", reviewerId: ben, decision: "keep",
+    });
+    expect(await drizzleResolutionStore.snapshotFor(market)).toEqual(snapshot);
+    expect(await drizzleResolutionStore.snapshotFor(race)).toEqual(models);
   });
 
   it("resolves from usage, pays winners once, and reconciles balances", async () => {

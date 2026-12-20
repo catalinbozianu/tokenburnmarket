@@ -9,7 +9,7 @@
   with a word for the result so the color never has to carry it.
 */
 import { Badge } from "@/components/ui/badge";
-import type { BetState } from "@/lib/bets";
+import { betLabel, type BetState } from "@/lib/bets";
 import { formatCredits, formatDelta } from "@/lib/credits";
 import type { BetRow } from "@/lib/market-queries";
 import { formatResolvesAt, type MarketStatus } from "@/lib/markets";
@@ -18,7 +18,6 @@ const RESULT_WORDS: Partial<Record<BetState, string>> = {
   won: "you won",
   lost: "you lost",
   even: "even",
-  refunded: "refunded",
 };
 
 export function ResolutionPanel({
@@ -48,7 +47,7 @@ export function ResolutionPanel({
     !held && (status === "closed" || (status === "open" && closesAt.getTime() <= now.getTime()));
   if (status !== "resolved" && status !== "voided" && !held && !settling) return null;
 
-  const result = bet ? RESULT_WORDS[bet.state] : undefined;
+  const result = bet ? RESULT_WORDS[bet.state] ?? betLabel(bet) : undefined;
   const due = resolvesAt.getTime() <= now.getTime();
 
   return (
@@ -74,7 +73,7 @@ export function ResolutionPanel({
       {status === "voided" ? (
         <p className="mt-3 max-w-[62ch] text-[0.95rem] text-muted">
           {note ?? "This market could not be settled from usage."} Every position still held was
-          refunded at what it cost.
+          refunded at its remaining cost. Earlier sales stand.
         </p>
       ) : null}
 
@@ -82,7 +81,7 @@ export function ResolutionPanel({
         <p className="mt-3 max-w-[62ch] text-[0.95rem] text-muted">
           {note ?? "The usage behind this market is under review."} Settling waits until{" "}
           {formatResolvesAt(holdUntil)}. If the review has not cleared by then, the market voids and
-          every position is refunded at cost.
+          shares still held are refunded at their remaining cost.
         </p>
       ) : null}
 

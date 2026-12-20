@@ -71,7 +71,7 @@ export function AgentSetup({
           </p>
         </div>
 
-        <pre className="type-data max-h-[25rem] overflow-auto whitespace-pre-wrap rounded-(--radius-panel) border border-border-strong bg-surface-sunken p-4 text-[0.78rem] leading-6 text-foreground sm:p-5">
+        <pre tabIndex={0} role="region" aria-label="Setup prompt" className="type-data max-h-[25rem] overflow-auto whitespace-pre-wrap rounded-(--radius-panel) border border-border-strong bg-surface-sunken p-4 text-[0.78rem] leading-6 text-foreground sm:p-5">
           {prompt}
         </pre>
       </div>
@@ -89,7 +89,7 @@ export function AgentSetup({
             <p className="mt-3 text-[0.85rem] text-muted">
               Prefer the terminal? Connect once here, then enable automatic sync from the guide.
               MCP is optional.{" "}
-              <a href={manualHref} className="text-primary-text hover:underline">
+              <a href={manualHref} className="inline-link">
                 Open the guide
               </a>
               .

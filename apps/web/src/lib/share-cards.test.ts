@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   boardCard,
+  compareCard,
   CARD_BOARD_ROWS,
   CARD_OUTCOMES,
   marketCard,
   profileCard,
+  siteCard,
 } from "./share-cards";
 
 describe("profileCard", () => {
@@ -30,6 +32,7 @@ describe("marketCard", () => {
     question: "Who burns most this week in the formidable community?",
     scopeLine: "community · formidable",
     closesLine: "closes in 3d",
+    tradable: true,
     outcomes: [
       { label: "@mira", price: 0.19 },
       { label: "@alex", price: 0.42 },
@@ -49,10 +52,33 @@ describe("marketCard", () => {
       question: "w".repeat(140),
       scopeLine: "global",
       closesLine: "closes in 1d",
+      tradable: false,
       outcomes: [],
     });
     expect(long.headline.length).toBeLessThanOrEqual(90);
     expect(long.rows).toEqual([]);
+    expect(long.panelTitle).toBe("last prices");
+    expect(long.live).toBe(false);
+  });
+});
+
+describe("public share cards", () => {
+  it("uses the team's selected order, a proportional scale and the actual margin", () => {
+    const card = compareCard({ name: "A", score: 100 }, { name: "B", score: 200 }, "month");
+    expect(card.rows).toEqual([
+      { label: "A", value: "100", fill: 0.5 },
+      { label: "B", value: "200", fill: 1, tone: "rival" },
+    ]);
+    expect(card.subline).toBe("B leads by 100 points.");
+    expect(card.alt).toContain("this month");
+  });
+
+  it("shows a real tie and avoids inventing data when a season starts", () => {
+    const a = { name: "A", score: 1 }, b = { name: "B", score: 1 };
+    expect(compareCard(a, b, "week").subline).toContain("tied");
+    const card = compareCard({ ...a, score: 0 }, { ...b, score: 0 }, "week");
+    expect(card.rows?.map((row) => row.fill)).toEqual([0, 0]);
+    expect(siteCard().rows).toBeUndefined();
   });
 });
 

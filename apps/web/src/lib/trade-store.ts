@@ -1,19 +1,9 @@
 /*
-  The Drizzle half of trading. Statements only, no decisions: lib/trade.ts owns
-  those.
-
-  One trade is one interactive transaction, which is why this module uses `dbTx`
-  and not `db`. The transaction opens by locking the Market row, so two people
-  hitting Buy at the same instant queue up and the second one prices against the
-  book the first one left behind. Nothing here reprices anything without that
-  lock held.
-
-  It then locks the Builder row. That is a second, narrower guarantee: a Builder
-  trading two Markets at once still spends one balance, so the ledger cannot go
-  negative. The two locks are always taken in that order, Market then Builder,
-  so two trades can never wait on each other.
+  A fill locks the Market to serialize pricing, then the Builder to serialize
+  spending across Markets. A Community buy also locks membership until commit.
+  Quotes read without locks and every fill re-prices against the locked book.
 */
-import { lmsrSharesForCredits, type TradeSide } from "@tokenburnmarket/core";
+import { lmsrSharesForCredits, roundCredits, type TradeSide } from "@tokenburnmarket/core";
 import { and, eq, sql } from "drizzle-orm";
 import { db, dbTx } from "@/db";
 import {
@@ -25,8 +15,17 @@ import {
   positions,
   trades,
 } from "@/db/schema";
+import { balanceFromLedger, lockBuilderBalances } from "./builder-balances";
 import { MAX_TRADE_SHARES } from "./markets";
-import { planTrade, type TradePlan, type TradeRejection, type TradeRequest } from "./trade";
+import {
+  participantLimit,
+  planTrade,
+  type TradeBook,
+  type TradePlan,
+  type TradeRejection,
+  type TradeRequest,
+  type TraderState,
+} from "./trade";
 
 export interface TradeReceipt {
   ok: true;
@@ -35,27 +34,6 @@ export interface TradeReceipt {
   /** The Builder's Credit balance once the trade is written. */
   balanceAfter: number;
 }
-
-/*
-  `builders.credit_balance` as the ledger says it should be, never incremented
-  blindly. Same expression as the mint writes (lib/mint-store.ts).
-*/
-const balanceFromLedger = sql<number>`coalesce((
-  select sum(${creditLedger.delta})
-  from ${creditLedger}
-  where ${creditLedger.builderId} = ${builders.id}
-), 0)`;
-
-/*
-  The same sum, read rather than written. It is spelled out instead of built
-  from Drizzle columns because a column interpolated into a select projection
-  renders without its table name: the correlated `where` would then compare
-  credit_ledger to itself and every balance would read as zero.
-*/
-const currentBalance = sql<string>`coalesce((
-  select sum(ledger.delta) from credit_ledger ledger
-  where ledger.builder_id = builders.id
-), 0)`;
 
 const missingMarket: TradeRejection = {
   ok: false,
@@ -66,105 +44,134 @@ const missingMarket: TradeRejection = {
 const notAMember: TradeRejection = {
   ok: false,
   code: "not_a_member",
-  message: "Only members of this community trade its markets. Ask a member for the invite link.",
+  message: "Only members of this community can buy shares. Ask a member for the invite link.",
 };
 
-/*
-  A Community Market is a bet among friends about each other, and its depth is
-  sized from the members (ADR 0008), so only members buy into it. Selling is
-  always allowed: someone removed from the Community must still be able to get
-  out of what they hold. Anyone can read it from a shared link.
-*/
-async function mayTrade(
-  reader: Pick<typeof db, "select">,
-  market: { scope: string; communityId: string | null },
-  builderId: string,
-  side: TradeSide,
-): Promise<boolean> {
-  if (side === "sell" || market.scope !== "community" || !market.communityId) return true;
-  const [member] = await reader
-    .select({ builderId: memberships.builderId })
-    .from(memberships)
-    .where(
-      and(eq(memberships.communityId, market.communityId), eq(memberships.builderId, builderId)),
-    )
-    .limit(1);
-  return Boolean(member);
-}
+const unknownOutcome: TradeRejection = {
+  ok: false,
+  code: "unknown_outcome",
+  message: "That outcome is not in this market.",
+};
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type TradeTransaction = Parameters<Parameters<typeof dbTx.transaction>[0]>[0];
 
 /**
- * Price and settle one trade, or refuse it. Returns rather than throws for every
- * refusal a trader can cause, so the form can say what happened.
+ * Quotes and fills read the same inputs. A fill passes its transaction so the
+ * book, available balance and right to buy stay stable through the write.
  */
+async function tradeInputs(
+  builderId: string,
+  marketId: string,
+  { outcomeId, side }: Pick<TradeRequest, "outcomeId" | "side">,
+  tx?: TradeTransaction,
+): Promise<{ ok: true; book: TradeBook; trader: TraderState } | TradeRejection> {
+  if (!UUID.test(marketId)) return missingMarket;
+  if (!UUID.test(outcomeId)) return unknownOutcome;
+
+  const reader: Pick<typeof db, "select"> = tx ?? db;
+  const marketQuery = reader
+    .select({
+      status: markets.status,
+      opensAt: markets.opensAt,
+      closesAt: markets.closesAt,
+      b: markets.b,
+      scope: markets.scope,
+      communityId: markets.communityId,
+      params: sql`case when ${markets.type} <> 'model_race' then ${markets.params} end`,
+    })
+    .from(markets)
+    .where(eq(markets.id, marketId));
+  const [market] = await (tx ? marketQuery.for("update") : marketQuery);
+  if (!market) return missingMarket;
+
+  if (tx) {
+    const [builder] = await lockBuilderBalances(tx, [builderId]);
+    if (!builder) return missingMarket;
+  }
+
+  // Removal must wait for an in-flight buy. Former members can still sell
+  // what they hold (ADR 0008).
+  if (side === "buy" && market.scope === "community") {
+    if (!market.communityId) return notAMember;
+    const membership = reader
+      .select({ builderId: memberships.builderId })
+      .from(memberships)
+      .where(
+        and(eq(memberships.communityId, market.communityId), eq(memberships.builderId, builderId)),
+      );
+    const [member] = await (tx ? membership.for("key share") : membership);
+    if (!member) return notAMember;
+  }
+
+  const limit = side === "buy" ? participantLimit(market.params, builderId) : null;
+  if (limit === "threshold") {
+    return {
+      ok: false,
+      code: "own_threshold",
+      message: "You can’t buy shares in a threshold about your own usage.",
+    };
+  }
+
+  const rows = await reader
+    .select({ id: outcomes.id, sharesOutstanding: outcomes.sharesOutstanding })
+    .from(outcomes)
+    .where(eq(outcomes.marketId, marketId))
+    .orderBy(outcomes.sort);
+  if (rows.length < 2 || !rows.some((row) => row.id === outcomeId)) return unknownOutcome;
+
+  if (limit && rows[limit.onlyOutcome]?.id !== outcomeId) {
+    return { ok: false, code: "against_self", message: "Racers can only back their own outcome." };
+  }
+
+  const [state] = await reader
+    .select({ balance: balanceFromLedger, shares: positions.shares, costBasis: positions.costBasis })
+    .from(builders)
+    .leftJoin(
+      positions,
+      and(
+        eq(positions.builderId, builders.id),
+        eq(positions.marketId, marketId),
+        eq(positions.outcomeId, outcomeId),
+      ),
+    )
+    .where(eq(builders.id, builderId));
+  if (!state) return missingMarket;
+  return {
+    ok: true,
+    book: {
+      status: market.status,
+      opensAt: market.opensAt,
+      closesAt: market.closesAt,
+      b: market.b,
+      outcomeIds: rows.map((row) => row.id),
+      sharesOutstanding: rows.map((row) => row.sharesOutstanding),
+    },
+    trader: {
+      balance: state.balance,
+      positionShares: state.shares ?? 0,
+      positionCostBasis: state.costBasis ?? 0,
+    },
+  };
+}
+
+/** Re-price under lock and apply the entire fill or none of it. */
 export async function executeTrade(
   builderId: string,
   marketId: string,
   request: TradeRequest,
-  now: Date = new Date(),
 ): Promise<TradeReceipt | TradeRejection> {
   return dbTx.transaction(async (tx) => {
-    const [market] = await tx
-      .select({
-        status: markets.status,
-        closesAt: markets.closesAt,
-        b: markets.b,
-        scope: markets.scope,
-        communityId: markets.communityId,
-      })
-      .from(markets)
-      .where(eq(markets.id, marketId))
-      .for("update");
-    if (!market) return missingMarket;
-    if (!(await mayTrade(tx, market, builderId, request.side))) return notAMember;
+    const inputs = await tradeInputs(builderId, marketId, request, tx);
+    if (!inputs.ok) return inputs;
 
-    // Taken after the Market lock, always, or two trades could wait on each other.
-    const [balanceRow] = await tx
-      .select({ balance: currentBalance })
-      .from(builders)
-      .where(eq(builders.id, builderId))
-      .for("update");
-    if (!balanceRow) return missingMarket;
-
-    const book = await tx
-      .select({ id: outcomes.id, sharesOutstanding: outcomes.sharesOutstanding })
-      .from(outcomes)
-      .where(eq(outcomes.marketId, marketId))
-      .orderBy(outcomes.sort);
-
-    const [held] = await tx
-      .select({ shares: positions.shares, costBasis: positions.costBasis })
-      .from(positions)
-      .where(
-        and(
-          eq(positions.marketId, marketId),
-          eq(positions.outcomeId, request.outcomeId),
-          eq(positions.builderId, builderId),
-        ),
-      );
-
-    const plan = planTrade(
-      {
-        status: market.status,
-        closesAt: market.closesAt,
-        b: market.b,
-        outcomeIds: book.map((outcome) => outcome.id),
-        sharesOutstanding: book.map((outcome) => outcome.sharesOutstanding),
-      },
-      {
-        balance: Number(balanceRow.balance),
-        positionShares: held?.shares ?? 0,
-        positionCostBasis: held?.costBasis ?? 0,
-      },
-      request,
-      now,
-    );
+    // An order can arrive before close and wait in the queue until afterwards.
+    const now = new Date();
+    const plan = planTrade(inputs.book, inputs.trader, request, now);
     if (!plan.ok) return plan;
 
-    /*
-      The trade id is generated here because the ledger row refs it, and the
-      unique (builder, reason, ref) index turns that ref into the idempotency
-      key: a retry of the same trade id can never spend twice.
-    */
+    // A trade and its ledger entry share one id for reconciliation.
     const tradeId = crypto.randomUUID();
 
     await tx
@@ -258,63 +265,11 @@ export async function quoteTrade(
   builderId: string,
   marketId: string,
   intent: TradeIntent,
-  now: Date = new Date(),
 ): Promise<TradeQuote | TradeRejection> {
-  const [market] = await db
-    .select({
-      status: markets.status,
-      closesAt: markets.closesAt,
-      b: markets.b,
-      scope: markets.scope,
-      communityId: markets.communityId,
-    })
-    .from(markets)
-    .where(eq(markets.id, marketId))
-    .limit(1);
-  if (!market) return missingMarket;
-  if (!(await mayTrade(db, market, builderId, intent.side))) return notAMember;
-
-  const [balanceRow] = await db
-    .select({ balance: currentBalance })
-    .from(builders)
-    .where(eq(builders.id, builderId))
-    .limit(1);
-  if (!balanceRow) return missingMarket;
-
-  const book = await db
-    .select({ id: outcomes.id, sharesOutstanding: outcomes.sharesOutstanding })
-    .from(outcomes)
-    .where(eq(outcomes.marketId, marketId))
-    .orderBy(outcomes.sort);
-
-  const [held] = await db
-    .select({ shares: positions.shares, costBasis: positions.costBasis })
-    .from(positions)
-    .where(
-      and(
-        eq(positions.marketId, marketId),
-        eq(positions.outcomeId, intent.outcomeId),
-        eq(positions.builderId, builderId),
-      ),
-    );
-
-  const tradeBook = {
-    status: market.status,
-    closesAt: market.closesAt,
-    b: market.b,
-    outcomeIds: book.map((outcome) => outcome.id),
-    sharesOutstanding: book.map((outcome) => outcome.sharesOutstanding),
-  };
-  const trader = {
-    balance: Number(balanceRow.balance),
-    positionShares: held?.shares ?? 0,
-    positionCostBasis: held?.costBasis ?? 0,
-  };
-
-  const outcomeIndex = tradeBook.outcomeIds.indexOf(intent.outcomeId);
-  if (outcomeIndex < 0) {
-    return { ok: false, code: "unknown_outcome", message: "That outcome is not in this market." };
-  }
+  const inputs = await tradeInputs(builderId, marketId, intent);
+  if (!inputs.ok) return inputs;
+  const { book, trader } = inputs;
+  const outcomeIndex = book.outcomeIds.indexOf(intent.outcomeId);
 
   /*
     A budget becomes a share count here, against the book as it stands. It is the
@@ -324,12 +279,12 @@ export async function quoteTrade(
   const shares =
     intent.credits !== undefined
       ? lmsrSharesForCredits(
-          tradeBook.sharesOutstanding,
-          tradeBook.b,
+          book.sharesOutstanding,
+          book.b,
           outcomeIndex,
           intent.side,
           intent.credits,
-          intent.side === "sell" ? trader.positionShares : MAX_TRADE_SHARES,
+          intent.side === "sell" ? Math.min(trader.positionShares, MAX_TRADE_SHARES) : MAX_TRADE_SHARES,
         )
       : (intent.shares ?? 0);
 
@@ -341,27 +296,22 @@ export async function quoteTrade(
     };
   }
 
-  const plan = planTrade(
-    tradeBook,
-    trader,
-    {
-      outcomeId: intent.outcomeId,
-      side: intent.side,
-      shares,
-      // No preview was shown, so there is nothing to check the price against.
-      previewAveragePrice: 0,
-      acceptSlippage: false,
-    },
-    now,
-  );
+  const plan = planTrade(book, trader, {
+    outcomeId: intent.outcomeId,
+    side: intent.side,
+    shares,
+    maxCredits: intent.credits,
+    previewAveragePrice: 0,
+    acceptSlippage: false,
+  });
   if (!plan.ok) return plan;
 
   return {
     ok: true,
-    shares,
+    shares: plan.quote.shares,
     plan,
     balance: trader.balance,
-    balanceAfter: Math.round((trader.balance + plan.delta) * 10_000) / 10_000,
+    balanceAfter: roundCredits(trader.balance + plan.delta),
     positionShares: trader.positionShares,
   };
 }

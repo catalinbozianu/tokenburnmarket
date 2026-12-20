@@ -3,14 +3,6 @@
 /* `theme-light:` applies a utility only in the light theme. Dark is the default and needs no variant. */
 @custom-variant theme-light (&:where([data-theme="light"], [data-theme="light"] *));
 
-/*
-  tokenburnmarket design tokens.
-  Contract: components use only these variables and the Tailwind theme below.
-  Dark is the default canvas; light is a parchment daylight mode chosen explicitly.
-  Yellow means action, selection, focus, and burn. Red is the ember: rare, hot, small.
-  Cyan is for future-facing information (prices, forecasts). Mint is reserved for "won".
-*/
-
 @font-face {
   font-family: "Geist Pixel Circle";
   src: url("/fonts/GeistPixel-Circle.woff2") format("woff2");
@@ -28,73 +20,71 @@
 
 :root {
   color-scheme: dark;
-
-  --background: #050510;
-  --surface: #0f0f1f;
-  --surface-raised: #1a1a2e;
-  --surface-sunken: #0a0a1a;
-  --foreground: #f0f0f5;
-  /* Both pass WCAG AA on every surface: muted is 7.3:1 or more, subtle 5.3:1 or more. */
-  --muted-foreground: #a9a9b8;
-  --subtle-foreground: #8e8ea0;
-  --border: #252535;
-  --border-faint: rgb(240 240 245 / 0.07);
-  --border-strong: rgb(240 240 245 / 0.18);
-
-  --primary: #ffd900;
-  --primary-hover: #e5c300;
-  --primary-foreground: #050510;
-  --primary-subtle: rgb(255 217 0 / 0.09);
-  --primary-border: rgb(255 217 0 / 0.45);
-  --primary-text: #ffe452;
-
-  --ember: #c41e3a;
-  --cyber: #00f0ff;
-  --won: #64f2b8;
-  --destructive: #ef4444;
-  --ring: rgb(255 217 0 / 0.72);
-
-  --ambient-primary: rgb(255 217 0 / 0.07);
-  --ambient-cyber: rgb(0 240 255 / 0.045);
-  --backdrop: rgb(5 5 16 / 0.76);
-
-  --radius-control: 0.375rem;
-  --radius-panel: 0.75rem;
-
+  --background: #0c0d0e;
+  --surface: #141517;
+  --surface-raised: #1e2023;
+  --surface-sunken: #0e0f11;
+  --foreground: #f7f7f5;
+  --muted-foreground: #b6b7bb;
+  --subtle-foreground: #999ba2;
+  --border: #2b2d30;
+  --border-faint: rgb(244 245 250 / 0.085);
+  --border-strong: #424449;
+  --primary: #ffda33;
+  --primary-hover: #ffe568;
+  --primary-foreground: #141205;
+  --primary-subtle: rgb(255 218 51 / 0.08);
+  --primary-border: rgb(255 218 51 / 0.45);
+  --primary-text: #ffdc47;
+  --ember: #ff7950;
+  --cyber: #64d5ff;
+  --won: #6ae1ac;
+  --destructive: #ff8580;
+  --ring: #ffdf57;
+  --backdrop: rgb(12 13 14 / 0.94);
+  --series-0: var(--primary);
+  --series-1: var(--cyber);
+  --series-2: #ff9769;
+  --series-3: #b7a3ff;
+  --series-4: #78ddb7;
+  --series-5: #ef95c8;
+  --series-6: #a6bfe7;
+  --series-7: #d3dd7e;
+  --radius-control: 0.55rem;
+  --radius-panel: 0.875rem;
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-
-  --background: #faf8f0;
+  --background: #f8f8f5;
   --surface: #ffffff;
-  --surface-raised: #ffffff;
-  --surface-sunken: #f1eee2;
-  --foreground: #14142b;
-  /* On parchment: muted is 6.9:1 or more, subtle 4.7:1 or more. */
-  --muted-foreground: #4e4e64;
-  --subtle-foreground: #676779;
-  --border: #dedacb;
-  --border-faint: rgb(20 20 43 / 0.08);
-  --border-strong: rgb(20 20 43 / 0.2);
-
-  --primary: #003399;
-  --primary-hover: #002a80;
-  --primary-foreground: #faf8f0;
-  --primary-subtle: rgb(0 51 153 / 0.08);
-  --primary-border: rgb(0 51 153 / 0.4);
-  --primary-text: #003399;
-
-  --ember: #b3172f;
-  --cyber: #007a8a;
-  --won: #0f8a5c;
-  --destructive: #c62828;
-  --ring: rgb(0 51 153 / 0.6);
-
-  --ambient-primary: rgb(0 51 153 / 0.06);
-  --ambient-cyber: rgb(0 122 138 / 0.05);
-  --backdrop: rgb(250 248 240 / 0.82);
+  --surface-raised: #f0f0ec;
+  --surface-sunken: #f5f5f1;
+  --foreground: #141518;
+  --muted-foreground: #52555c;
+  --subtle-foreground: #64676e;
+  --border: #dedfd9;
+  --border-faint: rgb(20 21 24 / 0.10);
+  --border-strong: #bfc1ba;
+  --primary: #1747b0;
+  --primary-hover: #123887;
+  --primary-foreground: #ffffff;
+  --primary-subtle: rgb(23 71 176 / 0.07);
+  --primary-border: rgb(23 71 176 / 0.4);
+  --primary-text: #1747b0;
+  --ember: #ad3b1a;
+  --cyber: #006780;
+  --won: #067249;
+  --destructive: #ad2926;
+  --ring: #1747b0;
+  --backdrop: rgb(248 248 245 / 0.94);
+  --series-2: #b24e1f;
+  --series-3: #7651b7;
+  --series-4: #147852;
+  --series-5: #a42f69;
+  --series-6: #506694;
+  --series-7: #656a1f;
 }
 
 @theme inline {
@@ -122,7 +112,7 @@
 
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
-  --font-display: "Geist Pixel Circle", var(--font-geist-sans), sans-serif;
+  --font-display: "Geist Pixel Square", var(--font-geist-sans), sans-serif;
   --font-pattern: "Geist Pixel Square", monospace;
 
   --radius-control: var(--radius-control);
@@ -141,11 +131,17 @@
     scroll-behavior: smooth;
   }
   body {
-    background:
-      radial-gradient(60rem 30rem at 85% -10%, var(--ambient-primary), transparent 60%),
-      radial-gradient(40rem 24rem at -10% 40%, var(--ambient-cyber), transparent 60%),
-      var(--background);
     line-height: 1.55;
+  }
+  main, main > * { min-width: 0; }
+  button:not(:disabled), select:not(:disabled), summary { cursor: pointer; }
+  button, a, input, select, textarea { touch-action: manipulation; }
+  button, a { -webkit-tap-highlight-color: transparent; }
+  :target { scroll-margin-block-start: 6rem; }
+  @media (width < 40rem) {
+    input:not([type="radio"], [type="range"], [type="checkbox"]), select, textarea {
+      font-size: max(1rem, 16px);
+    }
   }
   ::selection {
     background: var(--primary);
@@ -164,6 +160,7 @@
     text-underline-offset: 0.2em;
   }
   @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
     *, *::before, *::after {
       animation-duration: 0.01ms !important;
       animation-delay: 0ms !important;
@@ -174,81 +171,140 @@
 }
 
 @layer components {
-  /* Display type: pixel face for titles only, never body copy. */
-  .type-display {
-    font-family: var(--font-display);
-    font-size: clamp(2.5rem, 6vw, 5rem);
-    line-height: 1.02;
-    letter-spacing: -0.01em;
+  .shell {
+    width: min(100% - 2rem, 75rem);
+    margin-inline: auto;
   }
-  /*
-    The landing headline only: two lines that fill their column. Below 1024px
-    the hero is one column, so the headline can take more of the viewport.
-  */
-  .type-display-hero {
-    font-size: clamp(3.25rem, 15vw, 6.75rem);
-    line-height: 0.98;
+  @media (width >= 40rem) {
+    .shell { width: min(100% - 4rem, 75rem); }
   }
   @media (width >= 64rem) {
-    .type-display-hero {
-      font-size: clamp(3.25rem, 9.5vw, 6.75rem);
-    }
+    .shell { width: min(100% - 7rem, 75rem); }
   }
-  /* The title of a page. The pixel face is made of dots, so it needs size to read as white. */
-  .type-title {
+  .page { padding-block: clamp(2rem, 4vw, 3.75rem) 5rem; }
+  .panel { border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); }
+  .type-display {
     font-family: var(--font-display);
-    font-size: clamp(2rem, 5.6vw, 2.5rem);
-    line-height: 1.08;
+    line-height: 1;
+    letter-spacing: -0.035em;
+    font-size: clamp(2.5rem, 6vw, 5rem);
+  }
+  .type-title, .type-heading {
+    font-family: var(--font-sans);
+    font-weight: 620;
+    overflow-wrap: anywhere;
+    letter-spacing: -0.045em;
+    line-height: 1.1;
+    font-size: clamp(2rem, 4.1vw, 3.25rem);
   }
   .type-heading {
-    font-family: var(--font-display);
-    font-size: clamp(1.35rem, 2.4vw, 1.75rem);
-    line-height: 1.15;
+    font-size: clamp(1.25rem, 2.4vw, 1.55rem);
+    line-height: 1.2;
+    letter-spacing: -0.035em;
   }
   .type-label {
     font-family: var(--font-mono);
-    font-size: 0.72rem;
-    letter-spacing: 0.08em;
+    font-size: 0.725rem;
+    font-weight: 500;
+    letter-spacing: 0.065em;
     text-transform: uppercase;
     color: var(--muted-foreground);
   }
   .type-data {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
+    letter-spacing: -0.025em;
   }
-
-  /* Native range behavior with a tokenburnmarket thumb and an external progress rail. */
-  .allocation-slider {
-    appearance: none;
-    height: 2.5rem;
-    cursor: pointer;
-    background: transparent;
+  .page-intro {
+    margin-top: 0.8rem;
+    max-width: 57ch;
+    color: var(--muted-foreground);
+    text-wrap: pretty;
   }
-  .allocation-slider::-webkit-slider-runnable-track {
-    height: 0.25rem;
-    background: transparent;
+  .inline-link {
+    color: var(--primary-text);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, currentColor 60%, transparent);
   }
-  .allocation-slider::-webkit-slider-thumb {
-    appearance: none;
-    width: 1.125rem;
-    height: 1.125rem;
-    margin-top: -0.4375rem;
-    border: 3px solid var(--surface);
-    border-radius: 999px;
+  .inline-link:is(:hover, :focus-visible) {
+    text-decoration-color: currentColor;
+    text-decoration-thickness: 2px;
+  }
+  .guide article > p:not(.eyebrow), .guide dd, .guide li {
+    line-height: 1.7;
+  }
+  .guide article > .page-intro {
+    max-width: 62ch;
+    font-size: 1.075rem;
+  }
+  .guide article > h2, .guide section[id], .guide details {
+    scroll-margin-top: 6rem;
+  }
+  .segmented {
+    display: inline-flex;
+    max-width: 100%;
+    padding: 3px;
+    background: var(--surface-sunken);
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius-control) + 2px);
+  }
+  .segmented > :is(a, button, label) {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    justify-content: center;
+    gap: .375rem;
+    border-radius: calc(var(--radius-control) - 1px);
+    min-height: 2.5rem;
+    padding: 0 clamp(.625rem, 1.3vw, 1rem);
+    font-size: .865rem;
+    font-weight: 520;
+    color: var(--muted-foreground);
+    transition: color 140ms, background-color 140ms;
+  }
+  .segmented > :is(a, button, label):hover { color: var(--foreground); }
+  .segmented > :is([aria-current], [aria-pressed="true"], label:has(:checked)) {
+    background: var(--surface-raised);
+    color: var(--foreground);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+  }
+  .segmented > label:has(:focus-visible) { outline: 2px solid var(--ring); }
+  .eyebrow {
+    display: flex;
+    gap: .625rem;
+    align-items: center;
+    font-family: var(--font-mono);
+    font-size: .73rem;
+    letter-spacing: .09em;
+    font-weight: 540;
+    text-transform: uppercase;
+    color: var(--primary-text);
+  }
+  .nav-link {
+    display: inline-flex;
+    align-items: center;
+    position: relative;
+    min-height: 2.5rem;
+    font-size: .91rem;
+    font-weight: 490;
+    color: var(--muted-foreground);
+    transition: color 160ms;
+  }
+  .nav-link:is(:hover, [aria-current]) { color: var(--foreground); }
+  .nav-link::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 -1px;
+    height: 2px;
     background: var(--primary);
-    box-shadow: 0 0 0 1px var(--primary-border);
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 180ms var(--ease-out-expo);
   }
-  .allocation-slider::-moz-range-track {
-    height: 0.25rem;
-    background: transparent;
-  }
-  .allocation-slider::-moz-range-thumb {
-    width: 0.875rem;
-    height: 0.875rem;
-    border: 3px solid var(--surface);
-    border-radius: 999px;
-    background: var(--primary);
-    box-shadow: 0 0 0 1px var(--primary-border);
+  .nav-link:is(:hover, [aria-current])::after { transform: none; }
+  .dot-field {
+    background-image: radial-gradient(circle, var(--border-strong) 1px, transparent 1.15px);
+    background-size: 16px 16px;
   }
 
   /* Signal rail: the interrupted line motif from the design language. */
@@ -291,34 +347,5 @@
   @keyframes tape-wipe-hold {
     from { transform: translateX(100%); }
     to { transform: translateX(0); }
-  }
-
-  /* Ember pulse for the live dot; opacity only. */
-  .ember-pulse {
-    animation: ember 2.4s ease-in-out infinite;
-  }
-  @keyframes ember {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.35; }
-  }
-
-  /* Nav link underline that scales in from the left. */
-  .nav-link {
-    position: relative;
-    padding-block: 0.25rem;
-  }
-  .nav-link::after {
-    content: "";
-    position: absolute;
-    left: 0; right: 0; bottom: -2px;
-    height: 2px;
-    background: var(--primary);
-    transform: scaleX(0);
-    transform-origin: left;
-    transition: transform 180ms var(--ease-out-expo);
-  }
-  .nav-link:hover::after,
-  .nav-link[aria-current]::after {
-    transform: scaleX(1);
   }
 }

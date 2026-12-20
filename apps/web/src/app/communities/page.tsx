@@ -1,75 +1,63 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { auth } from "@/auth";
+import { LeaguePeriodSwitch, LeagueRules } from "@/components/league/league-info";
+import { Standings } from "@/components/league/standings";
 import { Button } from "@/components/ui/button";
-import { publicCommunities } from "@/lib/community-queries";
+import { Glyph } from "@/components/ui/glyph";
+import { membershipsFor } from "@/lib/community-queries";
+import { compareHref, leaguePeriod } from "@/lib/league";
+import { publicLeague } from "@/lib/league-queries";
 
 export const metadata: Metadata = {
-  title: "Communities",
-  description:
-    "Public communities on tokenburnmarket. Each one has its own leaderboards and markets.",
+  title: "Community league",
+  description: "See which developer communities lead the weekly and monthly token races. Compare teams and start your own.",
   alternates: { canonical: "/communities" },
 };
 
-export default async function CommunitiesPage() {
-  const [session, directory] = await Promise.all([auth(), publicCommunities()]);
-  const signedIn = Boolean(session?.user?.id);
-
+export default async function CommunitiesPage({ searchParams }: PageProps<"/communities">) {
+  const period = leaguePeriod((await searchParams).period);
+  const [{ teams }, session] = await Promise.all([publicLeague(period), auth()]);
+  const mine = await membershipsFor(session?.user?.id);
+  const primary = mine.find((entry) => entry.visibility === "public");
+  const rival = teams.find((team) => team.slug !== primary?.slug);
+  const first = primary?.slug ?? teams[0]?.slug;
   return (
-    <section className="mx-auto max-w-[1200px] px-4 pb-24 pt-14 sm:px-6 lg:px-12">
-      <div className="flex flex-wrap items-end justify-between gap-6">
+    <div className="shell page">
+      <header className="flex flex-wrap items-end justify-between gap-5">
         <div>
-          <h1 className="type-title">Groups that burn together.</h1>
-          <p className="mt-3 max-w-[52ch] text-[0.95rem] text-muted">
-            A community has its own leaderboards and markets. Public ones are listed here. Unlisted
-            ones exist only for the people holding the invite link.
-          </p>
+          <p className="eyebrow mb-3"><Glyph name="trophy" />Public communities</p>
+          <h1 className="type-title">Community league</h1>
+          <p className="page-intro">Every day, your top three builders score up to 100M tokens each. See where your team stands and pick a rival.</p>
         </div>
-        {signedIn ? (
-          <Button as={Link} href="/communities/new">
-            New community
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button as={Link} href={session?.user?.id ? "/communities/new" : "/signin?next=/communities/new"} variant="secondary">
+            <Glyph name="plus" size={16} />New community
           </Button>
-        ) : (
-          <Button as={Link} href="/signin?next=/communities/new" variant="secondary">
-            Sign in to create one
-          </Button>
-        )}
-      </div>
-
-      <div className="signal-rail my-10" aria-hidden />
-
-      {directory.length === 0 ? (
-        <p className="text-[0.95rem] text-muted">
-          No public communities yet. The first one is yours to make.
-        </p>
-      ) : (
-        <ul className="rounded-(--radius-panel) border border-border bg-surface">
-          {directory.map((community, index) => (
-            <li
-              key={community.slug}
-              className={index === 0 ? "" : "border-t border-border-faint"}
-            >
-              <Link
-                href={`/c/${community.slug}`}
-                className="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-5 py-4 hover:bg-surface-raised sm:px-6"
-              >
-                <span className="text-[0.98rem] font-medium text-foreground">{community.name}</span>
-                <span className="type-data text-[0.8rem] text-subtle">/c/{community.slug}</span>
-                {community.bio ? (
-                  <span className="w-full text-[0.88rem] text-muted sm:w-auto sm:flex-1 sm:truncate">
-                    {community.bio}
-                  </span>
-                ) : (
-                  <span className="sm:flex-1" />
-                )}
-                <span className="type-data text-[0.82rem] text-muted tabular-nums">
-                  {community.members} {community.members === 1 ? "member" : "members"}
-                </span>
-              </Link>
-            </li>
+          {teams.length > 1 && <Button as={Link} href={compareHref(first, primary ? rival?.slug : teams[1].slug, period)}>
+            <Glyph name="versus" />Compare teams
+          </Button>}
+        </div>
+      </header>
+      {mine.length > 0 && (
+        <nav aria-label="Your communities" className="mt-8 flex flex-wrap items-center gap-2">
+          <span className="type-label mr-1">My teams</span>
+          {mine.map((team) => (
+            <Link key={team.slug} href={`/c/${team.slug}`}
+              className="inline-flex min-h-10 max-w-full items-center gap-2 rounded-control border border-border bg-surface px-3 text-sm hover:border-subtle hover:text-primary-text">
+              <span className="truncate">{team.name}</span>
+              {team === primary && <span className="inline-flex shrink-0 items-center gap-1 text-xs text-primary-text"><Glyph name="trophy" size={14} />Scoring team</span>}
+              {team.visibility === "unlisted" && <span className="text-xs text-subtle">Unlisted</span>}
+            </Link>
           ))}
-        </ul>
+        </nav>
       )}
-    </section>
+      <div className="mt-9 mb-4 flex flex-wrap items-center justify-between gap-3">
+        <LeaguePeriodSwitch period={period} />
+        <p className="text-sm text-subtle">{teams.filter((team) => team.active).length} of {teams.length} teams active</p>
+      </div>
+      <Standings teams={teams} period={period} scoringTeam={primary?.slug} />
+      <LeagueRules />
+    </div>
   );
 }

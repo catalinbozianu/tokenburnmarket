@@ -11,36 +11,31 @@
   a global or country Market needs an admin handle.
 */
 
-import {
-  MarketTemplateParamsSchema,
-  MODEL_RACE_MODELS,
-  type MarketTemplateParams,
-} from "@tokenburnmarket/core";
+import type { MarketTemplateParams } from "@tokenburnmarket/core";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
-import { db } from "@/db";
-import { markets, outcomes } from "@/db/schema";
 import { isAdmin } from "@/lib/admin";
+import { insertMarket } from "@/lib/auto-markets-store";
 import { countryByCode } from "@/lib/countries";
 import {
-  builderCount,
   medianBalance,
   communitiesForMarkets,
-  modelsInPlay,
   type CommunityForMarkets,
 } from "@/lib/market-queries";
 import {
   normalizePeriodChoice,
   periodForChoice,
   planTemplateMarket,
-  raceModels,
-  type MarketPlan,
 } from "@/lib/market-templates";
+import { previewTerms, targetAmount } from "./preview";
+import { raceInput, raceTerms } from "./race-preview";
 
 export type CreateMarketState = {
   status: "idle" | "error";
   message?: string;
+  existingMarketId?: string;
+  refreshRequired?: boolean;
   fieldErrors?: {
     community?: string;
     builder?: string;
@@ -51,16 +46,14 @@ export type CreateMarketState = {
 };
 
 const NOTHING_OPENED = "Nothing opened.";
+const REVIEW_AGAIN: CreateMarketState = {
+  status: "error",
+  message: "The week or contenders changed. Review the updated market before opening it.",
+  refreshRequired: true,
+};
 
 function fail(message: string, fieldErrors?: CreateMarketState["fieldErrors"]): CreateMarketState {
   return { status: "error", message, fieldErrors };
-}
-
-/** The Market's amount, as typed. Cents are allowed; anything else is not a number. */
-function normalizeAmount(input: string | null | undefined): number | null {
-  const amount = Number((input ?? "").toString().trim());
-  if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000) return null;
-  return Math.round(amount * 100) / 100;
 }
 
 /** Whether this Builder may open a Market in this Community right now. */
@@ -89,6 +82,7 @@ export async function createMarket(
 
   let params: MarketTemplateParams;
   let audience: number;
+  let communitySlug: string | undefined;
   /** Median balance of that audience, which deepens the Market (ADR 0008). */
   let depth: number;
   /** Only a Top Burner needs these: its Outcomes are not named in its params. */
@@ -98,24 +92,17 @@ export async function createMarket(
     if (!admin) return fail("Model races are opened by admins.");
 
     const where = formData.get("where")?.toString().trim() ?? "global";
-    const country = where === "global" ? null : countryByCode(where);
+    const country = where === "global" ? undefined : countryByCode(where);
     if (where !== "global" && !country) {
       return fail(NOTHING_OPENED, { scope: "Pick a country, or the whole world." });
     }
 
-    const models = raceModels(await modelsInPlay(MODEL_RACE_MODELS, country?.code ?? null));
-    if (models.length < 2) {
-      return fail("At least two models need recent usage before opening a model race.");
+    const input = await raceInput(country, new Date());
+    if (input.params.models.length < 2) {
+      return fail("At least two models need recent verified usage before opening a model race.");
     }
-    params = {
-      template: "model_race",
-      scope: country
-        ? { kind: "country", country: country.code, countryName: country.name }
-        : { kind: "global" },
-      period,
-      models,
-    };
-    audience = await builderCount();
+    params = { ...input.params, period };
+    audience = input.audience;
     depth = await medianBalance(country ? { country: country.code } : { global: true });
   } else {
     const communityId = formData.get("communityId")?.toString().trim() ?? "";
@@ -131,6 +118,10 @@ export async function createMarket(
       });
     }
 
+    if (community.members.length < 2) {
+      return fail(NOTHING_OPENED, { community: "Invite a second member before opening a market." });
+    }
+    communitySlug = community.slug;
     const scope = {
       kind: "community" as const,
       communityId: community.id,
@@ -147,7 +138,7 @@ export async function createMarket(
       members = community.members;
     } else if (template === "threshold") {
       const member = memberById.get(formData.get("builderId")?.toString() ?? "");
-      const costUsd = normalizeAmount(formData.get("costUsd")?.toString());
+      const costUsd = targetAmount(formData.get("costUsd")?.toString() ?? "");
       if (!member) return fail(NOTHING_OPENED, { builder: "Pick a member." });
       if (costUsd === null) return fail(NOTHING_OPENED, { amount: "Enter an amount in dollars." });
       params = { template: "threshold", scope, period, threshold: { ...member, costUsd } };
@@ -164,49 +155,24 @@ export async function createMarket(
     }
   }
 
-  // Belt and braces: nothing reaches `params` that a resolver could not read back.
-  const validated = MarketTemplateParamsSchema.safeParse(params);
-  if (!validated.success) return fail("Those parameters do not make a market.");
-
-  const plan = planTemplateMarket({
-    params: validated.data,
-    members,
-    audience,
-    medianBalance: depth,
-  });
+  const plan = planTemplateMarket({ params, members, audience, medianBalance: depth });
   if (!plan.ok) return fail(NOTHING_OPENED, { period: plan.error });
+  const expected = template === "model_race" ? raceTerms(plan.value) : previewTerms(plan.value);
+  if (formData.get("preview") !== expected) return REVIEW_AGAIN;
 
-  const id = await insertMarket(plan.value, builderId);
+  const result = await insertMarket(plan.value, builderId);
+  if (!result.created) {
+    if (result.refreshRequired) return REVIEW_AGAIN;
+    if (!result.id) return fail("That question is unavailable for the selected week. Choose a different question or week.");
+    return {
+      status: "error",
+      message: template === "threshold"
+        ? "That member already has a threshold for the selected week. Only one amount is allowed."
+        : "That market already exists for the selected period.",
+      existingMarketId: result.id,
+    };
+  }
   revalidatePath("/markets");
-  if (plan.value.communityId) revalidatePath(`/c/${plan.value.communityId}`);
-  redirect(`/m/${id}`);
-}
-
-/** The Market and its book in one batch, which Neon runs as one transaction. */
-async function insertMarket(plan: MarketPlan, createdBy: string): Promise<string> {
-  const id = crypto.randomUUID();
-  await db.batch([
-    db.insert(markets).values({
-      id,
-      scope: plan.scope,
-      communityId: plan.communityId,
-      country: plan.country,
-      type: plan.type,
-      question: plan.question,
-      params: plan.params,
-      b: plan.b,
-      closesAt: plan.closesAt,
-      resolvesAt: plan.resolvesAt,
-      createdBy,
-    }),
-    ...plan.outcomes.map((outcome) =>
-      db.insert(outcomes).values({
-        marketId: id,
-        label: outcome.label,
-        ref: outcome.ref,
-        sort: outcome.sort,
-      }),
-    ),
-  ]);
-  return id;
+  if (communitySlug) revalidatePath(`/c/${communitySlug}`);
+  redirect(`/m/${result.id}`);
 }

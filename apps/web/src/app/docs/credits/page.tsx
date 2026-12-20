@@ -6,6 +6,7 @@ import {
   SIGNUP_GRANT_CREDITS,
   mintCurve,
 } from "@tokenburnmarket/core";
+import { Glyph } from "@/components/ui/glyph";
 import { MintCurveChart } from "./mint-curve";
 
 export const metadata: Metadata = {
@@ -21,20 +22,19 @@ const examples = [1, 5, 20, 50, 100, 200];
 export default function DocsCreditsPage() {
   return (
     <article>
-      <p className="type-label">docs / credits</p>
-      <h1 className="type-title mt-3">Whales earn more, not proportionally more.</h1>
-      <p className="mt-4 text-[1.05rem] text-muted">
-        Credits are the play currency. They come from what your agents cost, on a curve that
-        flattens above a daily kink, so a bigger bill buys you a head start rather than the whole
-        game. There is no way to buy them and no way to cash them out.
+      <p className="eyebrow"><Glyph name="credits" size={16} />Credits</p>
+      <h1 className="type-title mt-3">How you earn credits</h1>
+      <p className="page-intro mt-4">
+        You get {SIGNUP_GRANT_CREDITS} play credits when you join. After that, each day of eligible usage
+        adds credits to your balance. You can trade them in markets. They have no cash value.
       </p>
 
       <div className="signal-rail my-10" aria-hidden />
 
       <h2 className="type-heading">The curve</h2>
       <p className="mt-3 text-[0.95rem] text-muted">
-        The server prices measured tokens at standard model rates and combines all your
-        devices for each UTC day. Earlier scores keep their original estimates.
+        The server prices measured tokens at standard model rates, combines your devices for each UTC day
+        and uses the total in this formula. Historical usage retains its original price.
       </p>
       <p className="type-data mt-4 rounded-(--radius-panel) border border-border bg-surface-sunken px-4 py-3 text-[0.95rem] text-foreground">
         mint = min(cost, {MINT_KINK_USD}) + 2 * sqrt(max(cost - {MINT_KINK_USD}, 0))
@@ -86,19 +86,17 @@ export default function DocsCreditsPage() {
           Verified usage mints the full curve.
         </li>
         <li>
-          Reported usage mints half. New uploads need matching runtime or provider records
+          Reported history earns half. New uploads need qualifying runtime or provider records
           to earn any credits.
         </li>
         <li>
-          Quarantined usage mints nothing while it is held. If an admin approves the day, the
-          credits are added then, however old the day is. Nothing is ever clawed back from a day
-          already minted.
+          Quarantined usage earns nothing while held for review. Confirmed synthetic usage remains excluded.
         </li>
       </ul>
       <p className="mt-4 text-[0.95rem] text-muted">
-        A day is minted at the weakest trust level among its rows, so one quarantined row holds the
-        whole day. What the levels mean is on the{" "}
-        <Link href="/docs/verification" className="text-primary-text hover:underline">
+        The daily rate follows the weakest trust level among counted rows.
+        See the{" "}
+        <Link href="/docs/verification" className="inline-link">
           verification
         </Link>{" "}
         page.
@@ -113,14 +111,12 @@ export default function DocsCreditsPage() {
           closes.
         </li>
         <li>
-          The mint runs once a day, at 00:20 UTC, over days that have closed. A day can be minted
-          from a day after it closes. Late syncs are expected, so for one week from then the day is
-          topped up as more eligible usage arrives. The collector can submit today and the
-          previous six UTC days. Earlier scores are preserved.
+          The daily job runs at 00:20 UTC after a delay for late syncs. A day becomes eligible
+          one day after it closes. You can submit today and the previous six UTC days.
+          Older scores stay in place.
         </li>
         <li>
-          Re-minting only ever adds. If a day&apos;s usage grows, you get the difference; it never
-          goes the other way.
+          If more eligible usage arrives in time, you receive the difference on a later run.
         </li>
         <li>
           The curve is versioned. Every minted amount records which version produced it, so if the
@@ -132,33 +128,28 @@ export default function DocsCreditsPage() {
 
       <h2 className="type-heading">Credits won</h2>
       <p className="mt-3 text-[0.95rem] text-muted">
-        Over a period, credits won adds up every market that settled in it: what the market paid
-        out or refunded, plus what selling its shares returned, less what buying them cost. A bet
-        counts once, in the week it settles, so a stake still riding counts for nothing yet and a
-        voided market is not a loss. The signup grant and the daily mint are not winnings. It is
-        the third leaderboard metric, next to cost and tokens, and the only one that rewards being
-        right rather than spending.
+        The leaderboard adds your payouts, refunds and sale proceeds, then subtracts the cost of your purchases.
+        A market enters the ranking after it settles, in the period of its scheduled settlement.
+        Voids refund remaining holdings at cost. Any gains or losses from earlier sales still count.
+        Signup and daily credits stay outside this ranking.
       </p>
 
       <div className="signal-rail my-10" aria-hidden />
 
-      <h2 className="type-heading">No cash, either direction</h2>
+      <h2 className="type-heading">Play credits only</h2>
       <p className="mt-3 text-[0.95rem] text-muted">
-        Credits cannot be bought, sold, transferred, or withdrawn. There is no payment path in the
-        product and no plan to add one. That is a deliberate design decision, not a launch
-        limitation: with no money in and no money out, this is a game about reading your friends
-        correctly.
+        You can use credits in prediction markets. You cannot buy, sell, transfer or withdraw them.
       </p>
       <p className="mt-6 text-[0.95rem] text-muted">
         The reasoning behind the parameters is in{" "}
         <a
-          className="text-primary-text hover:underline"
+          className="inline-link"
           href="https://github.com/formidable-oss/tokenburnmarket/blob/main/docs/adr/0004-curved-daily-credit-mint.md"
         >
           ADR 0004
         </a>
         . What you can do with credits is on the{" "}
-        <Link href="/docs/markets" className="text-primary-text hover:underline">
+        <Link href="/docs/markets" className="inline-link">
           markets
         </Link>{" "}
         page.

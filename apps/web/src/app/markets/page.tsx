@@ -1,89 +1,86 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { auth, currentBuilder } from "@/auth";
-import { BetsPanel } from "@/components/markets/bets-panel";
+import { currentBuilder } from "@/auth";
 import { HowToPlay } from "@/components/markets/how-to-play";
 import { MarketList } from "@/components/markets/market-list";
+import { Portfolio } from "@/components/markets/portfolio";
 import { SettledList } from "@/components/markets/settled-list";
 import { Button } from "@/components/ui/button";
-import { betsFor, openMarketsFor, recentlySettledFor } from "@/lib/market-queries";
-
-/*
-  Every Market a viewer can trade: global, their Region's, and the ones inside
-  the Communities they belong to. Signed out, that is the global ones, which is
-  enough to see what the page is for.
-*/
+import { Glyph } from "@/components/ui/glyph";
+import { EmptyState, TextLink } from "@/components/ui/page";
+import { formatCredits } from "@/lib/credits";
+import { betsFor, marketDirectory, recentlySettledFor } from "@/lib/market-queries";
+import { isTradable } from "@/lib/markets";
 
 export const metadata: Metadata = {
-  title: "Markets",
-  description: "Open markets on token burn, priced by a house-backed market maker.",
+  title: "Prediction markets",
+  description: "Use play credits to back builders and models, compare odds, and track your positions.",
   alternates: { canonical: "/markets" },
 };
 
-export default async function MarketsPage() {
-  const session = await auth();
-  const viewerId = session?.user?.id ?? null;
-  const builder = viewerId ? await currentBuilder() : null;
+export default async function MarketsPage({ searchParams }: PageProps<"/markets">) {
+  const [builder, params] = await Promise.all([currentBuilder(), searchParams]);
+  const tab = ["settling", "settled", "mine"].find((value) => params.tab === value) ?? "open";
+  const viewer = builder?.id ?? null;
   const country = builder?.country ?? null;
-  const [markets, settled, bets] = await Promise.all([
-    openMarketsFor(viewerId, country),
-    recentlySettledFor(viewerId, country),
-    builder ? betsFor(builder.id, { limit: 200 }) : Promise.resolve([]),
+  const [directory, settled, bets] = await Promise.all([
+    marketDirectory(viewer, country),
+    tab === "settled" || tab === "open" ? recentlySettledFor(viewer, country, tab === "settled" ? 50 : 4) : [],
+    builder ? betsFor(builder.id, { limit: 200 }) : [],
   ]);
-  // The rules fold away once someone has been paid by them.
-  const experienced = bets.some((bet) => bet.net !== null);
-
+  const now = new Date();
+  const open = directory.filter((market) => isTradable(market.status, market.closesAt, now));
+  const settling = directory.filter((market) => !isTradable(market.status, market.closesAt, now));
+  const visible = tab === "settling" ? settling : open;
+  const mine = bets.filter((bet) => bet.net === null && bet.holdings.length).length;
+  const tabs = [
+    { id: "open", label: "Open", count: open.length },
+    { id: "settling", label: "Settling", count: settling.length },
+    { id: "settled", label: "Settled" },
+    { id: "mine", label: "My positions", count: builder ? mine : undefined },
+  ];
   return (
-    <section className="mx-auto max-w-[1200px] px-4 pb-24 pt-14 sm:px-6 lg:px-12">
-      <header className="rise flex flex-wrap items-end justify-between gap-6">
+    <div className="shell page">
+      <header className="flex flex-wrap items-end justify-between gap-5">
         <div>
-          <h1 className="type-title">Bet on the burn.</h1>
-          <p className="mt-3 max-w-[52ch] text-[0.95rem] text-muted">
-            Back the builder or model you think burns most. Every share pays 1 credit if its
-            outcome wins, so the cheaper the price, the bigger the payout.
-          </p>
+          <p className="eyebrow mb-3"><Glyph name="market" />Play credits</p>
+          <h1 className="type-title">Prediction markets</h1>
+          <p className="page-intro">Back a builder or a model. Each winning share pays one credit. You can sell before trading closes.</p>
         </div>
-        {viewerId ? (
-          <Button as={Link} href="/markets/new" variant="secondary">
-            Open a market
+        <div className="flex flex-wrap items-center gap-4">
+          {builder && <Link href="/settings" className="flex items-center gap-2 text-sm hover:text-primary-text">
+            <Glyph name="credits" className="text-primary" /><span className="type-data">{formatCredits(builder.creditBalance)} cr</span>
+          </Link>}
+          <Button as={Link} href={builder ? "/markets/new" : "/signin?next=/markets/new"}>
+            <Glyph name="plus" />Open a market
           </Button>
-        ) : null}
+        </div>
       </header>
-
-      <div className="signal-rail my-10" aria-hidden />
-
-      <HowToPlay open={!experienced} />
-
-      <h2 className="type-label mt-10">open</h2>
-      <div className="mt-4">
-        {markets.length === 0 ? (
-          <p className="max-w-[52ch] text-[0.95rem] text-muted">
-            Nothing open right now.{" "}
-            {viewerId
-              ? "Open one, or join a community and trade theirs."
-              : "Sign in to see the markets inside your communities."}
-          </p>
-        ) : (
-          <MarketList markets={markets} />
+      <nav aria-label="Market status" className="mt-8 mb-5 flex flex-wrap gap-x-5 gap-y-1 border-b border-border sm:gap-8">
+        {tabs.map(({ id, label, count }) => (
+          <Link key={id} href={id === "open" ? "/markets" : `/markets?tab=${id}`} scroll={false} aria-current={tab === id ? "page" : undefined}
+            className="nav-link min-h-12 gap-2 pb-1 max-sm:text-sm">
+            {label}
+            {count !== undefined && <span className={`type-data text-xs ${tab === id ? "text-primary-text" : "text-subtle"}`}>{count}</span>}
+          </Link>
+        ))}
+      </nav>
+      {tab === "mine" ? (
+        builder ? <Portfolio bets={bets} now={now} /> :
+          <EmptyState icon="credits" title="Track your positions">
+            <TextLink href="/signin?next=%2Fmarkets%3Ftab%3Dmine">Sign in to see your trades</TextLink>
+          </EmptyState>
+      ) : tab === "settled" ? <SettledList markets={settled} /> :
+        visible.length ? <MarketList key={tab} markets={visible} now={now} settling={tab === "settling"} /> : (
+          <EmptyState icon="market" title={tab === "settling" ? "No markets awaiting settlement" : "No open markets right now"}>
+            {tab === "settling" ? <TextLink href="/markets">Browse open markets</TextLink> :
+              <>Invite another builder and <Link href="/markets/new" className="inline-link">open a community market</Link>.</>}
+          </EmptyState>
         )}
-      </div>
-
-      <div className="signal-rail my-10" aria-hidden />
-
-      <div className="grid min-w-0 gap-8 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)] lg:gap-12">
-        <SettledList markets={settled} />
-        {builder ? (
-          <div className="min-w-0 lg:self-start">
-            <BetsPanel
-              bets={bets}
-              isOwner
-              handle={builder.handle}
-              limit={5}
-              moreHref={`/@${builder.handle}`}
-            />
-          </div>
-        ) : null}
-      </div>
-    </section>
+      {tab === "open" && <>
+        <div className="my-9"><HowToPlay open={!bets.some((bet) => bet.net !== null)} /></div>
+        <SettledList markets={settled} preview />
+      </>}
+    </div>
   );
 }

@@ -15,7 +15,8 @@ export const PERIODS: Period[] = ["week", "month", "all"];
 /** What a board ranks by. */
 export type Metric = "cost" | "tokens" | "credits";
 
-export const METRICS: Metric[] = ["cost", "tokens", "credits"];
+export const DEFAULT_METRIC = "tokens";
+export const METRICS: Metric[] = [DEFAULT_METRIC, "cost", "credits"];
 
 export const PERIOD_LABELS: Record<Period, string> = {
   week: "this week",
@@ -51,7 +52,7 @@ export function parseBoardQuery(params: Record<string, string | string[] | undef
   const metric = first(params.metric);
   return {
     period: isPeriod(period) ? period : "week",
-    metric: isMetric(metric) ? metric : "cost",
+    metric: isMetric(metric) ? metric : DEFAULT_METRIC,
   };
 }
 

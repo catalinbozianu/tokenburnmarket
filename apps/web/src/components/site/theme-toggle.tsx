@@ -12,6 +12,13 @@ const KEY = "tbm-theme";
 
 const listeners = new Set<() => void>();
 function subscribe(cb: () => void) {
+  // A streamed error page can mount the shell after the initial head script.
+  const root = document.documentElement;
+  if (!root.dataset.theme) {
+    try {
+      if (localStorage.getItem(KEY) === "light") root.dataset.theme = "light";
+    } catch { /* Storage is optional. */ }
+  }
   listeners.add(cb);
   return () => listeners.delete(cb);
 }
@@ -25,7 +32,7 @@ export function ThemeToggle() {
   function toggle() {
     const next = theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next;
-    localStorage.setItem(KEY, next);
+    try { localStorage.setItem(KEY, next); } catch { /* The current page still switches. */ }
     listeners.forEach((l) => l());
   }
 
@@ -39,7 +46,7 @@ export function ThemeToggle() {
     <button
       type="button"
       onClick={toggle}
-      className="relative flex size-10 shrink-0 items-center justify-center rounded-(--radius-control) border border-border-strong text-muted transition-colors hover:border-primary-border hover:bg-primary-subtle hover:text-foreground"
+      className="relative flex size-10 shrink-0 items-center justify-center rounded-(--radius-control) text-muted transition-colors hover:bg-surface-raised hover:text-foreground"
       aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
     >
       <MoonIcon className={`${icon} theme-light:-rotate-90 theme-light:scale-50 theme-light:opacity-0`} />

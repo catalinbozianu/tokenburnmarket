@@ -8,15 +8,16 @@ import type { CreditLedgerRow } from "@/db/schema";
 export type CreditReason = CreditLedgerRow["reason"];
 
 const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const precise = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
 
 /** A Credit amount, tabular and unsigned. */
 export function formatCredits(credits: number): string {
-  return format.format(credits);
+  return Math.abs(credits) < 0.01 ? precise.format(credits) : format.format(credits);
 }
 
 /** A ledger delta, always carrying its sign so the direction is readable alone. */
 export function formatDelta(delta: number): string {
-  return `${delta < 0 ? "-" : "+"}${format.format(Math.abs(delta))}`;
+  return `${delta < 0 ? "-" : "+"}${formatCredits(Math.abs(delta))}`;
 }
 
 /** Every reason gets a word, because color alone never says what happened. */

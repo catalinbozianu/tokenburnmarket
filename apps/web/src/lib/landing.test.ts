@@ -31,7 +31,6 @@ describe("modelBurnChartData", () => {
 
   it("names the Season and counts every model in the total", () => {
     const chart = modelBurnChartData(rows, "2026-08-17", "this month");
-    expect(chart.live).toBe(true);
     expect(chart.total).toBe("808M tokens");
     expect(chart.season).toBe("this month");
   });
@@ -63,9 +62,9 @@ describe("modelBurnChartData", () => {
     expect(chart.total).toBe("28M tokens");
   });
 
-  it("does not claim an empty global board is live", () => {
+  it("shows a zero total on an empty global board", () => {
     const chart = modelBurnChartData([], "2026-08-17", "this month");
-    expect(chart.live).toBe(false);
+    expect(chart.total).toBe("0 tokens");
     expect(chart.lines).toEqual([]);
   });
 

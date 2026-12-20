@@ -8,9 +8,9 @@ import { SITE_URL } from "@/lib/site-url";
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
-const title = "tokenburnmarket. Bet your burn.";
+const title = "Who burns the most tokens? · tokenburnmarket";
 const description =
-  "Play-money prediction markets for AI coding agents. Your Claude Code and Codex usage becomes credits, credits become bets on who burns what next. Communities, countries, world.";
+  "Compete on AI coding tokens, see who leads this week and race other developer communities. Predict the winners with play credits.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -21,6 +21,8 @@ export const metadata: Metadata = {
     "token leaderboard",
     "Claude Code usage",
     "Codex usage",
+    "Antigravity usage",
+    "community league",
     "ccusage",
     "AI coding agents",
     "prediction market",
@@ -63,7 +65,7 @@ const themeScript = `(function(){try{var t=localStorage.getItem("tbm-theme");if(
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" data-scroll-behavior="smooth" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
+    <html lang="en" suppressHydrationWarning data-scroll-behavior="smooth" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>

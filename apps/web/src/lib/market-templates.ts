@@ -7,7 +7,10 @@
   No database here, so a plan can be asserted without one.
 */
 import {
+  ANOTHER_MODEL_LABEL,
   MODEL_RACE_MODELS,
+  MarketTemplateParamsSchema,
+  autoMarketKey,
   buildTemplateOutcomes,
   lmsrLiquidityForAudience,
   lmsrLiquidityForMembers,
@@ -21,7 +24,6 @@ import {
   type MemberSnapshot,
   type TemplateOutcome,
 } from "@tokenburnmarket/core";
-import type { MarketParams } from "@/db/schema";
 import { MIN_OPEN_MINUTES, resolutionTimeFor, type MarketScope, type Normalized } from "./markets";
 
 /** The weeks a form may point a Market at. Nothing older, nothing further out. */
@@ -46,7 +48,9 @@ export function periodForChoice(choice: PeriodChoice, now: Date): MarketPeriod {
   about this Market, so an unobserved model must never be invented as fallback.
 */
 export function raceModels(observed: readonly string[]): string[] {
-  return [...new Set(observed)].slice(0, MODEL_RACE_MODELS);
+  return [...new Set(observed)]
+    .filter((model) => model.trim() && model.trim().toLowerCase() !== ANOTHER_MODEL_LABEL)
+    .slice(0, MODEL_RACE_MODELS);
 }
 
 /** What the picker shows, in the order it shows it. */
@@ -62,25 +66,25 @@ export const TEMPLATE_CARDS: readonly TemplateCard[] = [
   {
     template: "top_burner",
     title: "Top Burner",
-    blurb: "Who in the community burns the most over a week. Everyone gets a price.",
+    blurb: "Which member will lead the week in verified usage cost? The roster locks at opening.",
     adminOnly: false,
   },
   {
     template: "threshold",
     title: "Threshold",
-    blurb: "Does one member reach an amount of usage cost. Two outcomes, yes and no.",
+    blurb: "Will one member reach a spending target next week? Trading stops before Monday.",
     adminOnly: false,
   },
   {
     template: "head_to_head",
     title: "Head-to-Head",
-    blurb: "Two members, one week, whoever burns more. A tie voids it.",
+    blurb: "Pick two members. Higher verified usage cost wins the week. A tie refunds both sides.",
     adminOnly: false,
   },
   {
     template: "model_race",
     title: "Model Race",
-    blurb: "Which model burns the most tokens, globally or in one country. Admins only.",
+    blurb: "Which model will burn the most verified tokens worldwide or in one country? Admins only.",
     adminOnly: true,
   },
 ];
@@ -92,13 +96,13 @@ export interface MarketPlan {
   country: string | null;
   type: MarketTemplateParams["template"];
   question: string;
-  params: MarketParams;
+  params: MarketTemplateParams;
   b: number;
   closesAt: Date;
   resolvesAt: Date;
   outcomes: TemplateOutcome[];
-  /** Set only by the automatic job, which makes a repeat run a no-op. */
-  autoKey: string | null;
+  /** Shared by the creation form and the cron. Unique in Postgres. */
+  autoKey: string;
 }
 
 export interface PlanInput {
@@ -109,7 +113,6 @@ export interface PlanInput {
   audience: number;
   /** Median Credit balance of that audience, which deepens the Market (ADR 0008). */
   medianBalance?: number;
-  autoKey?: string | null;
 }
 
 /*
@@ -124,34 +127,66 @@ export function liquidityFor(scope: MarketScope, audience: number, medianBalance
   return lmsrLiquidityForStakes(headcount, medianBalance, audience);
 }
 
-function scopeOf(params: MarketTemplateParams): MarketScope {
-  return params.scope.kind;
+/**
+ * One book per question. Reversing the pair, nudging a target or renaming
+ * someone cannot open another subsidised book. Keep existing cron keys intact.
+ */
+function marketKey(params: MarketTemplateParams): string {
+  const { template, scope, period } = params;
+  switch (params.template) {
+    case "threshold":
+      return autoMarketKey(template, params.threshold.builderId, period);
+    case "head_to_head":
+      return autoMarketKey(template, params.pair.map((member) => member.builderId).sort().join(":"), period);
+    case "model_race": {
+      const key = autoMarketKey(template, scope.kind === "country" ? scope.country : "global", period);
+      // The weekly race and Monday's daily race share a start but have different answers.
+      return period.start === period.end ? key : `${key}:${period.end}`;
+    }
+    case "top_burner":
+      return autoMarketKey(template, scope.kind === "community" ? scope.communityId : "global", period);
+  }
 }
 
 /**
  * The Market a template describes: question, Outcomes, liquidity and the two
- * timestamps. Trading closes when the measured period does, and Usage is read a
- * day later so a late Sync still counts.
+ * timestamps. A Threshold becomes knowable as soon as the target is hit, so
+ * trading must stop before the first measured day. Settlement still waits for
+ * the whole period and its late-sync buffer.
  */
 export function planTemplateMarket(
   input: PlanInput,
   now: Date = new Date(),
 ): Normalized<MarketPlan> {
-  const { params } = input;
-  const closesAt = periodClosesAt(params.period);
+  const scope = input.params.scope.kind;
+  if (scope === "community" && input.audience < 2) {
+    return { ok: false, error: "Invite a second member before opening a market." };
+  }
+
+  const validated = MarketTemplateParamsSchema.safeParse({
+    ...input.params,
+    rulesVersion: 2,
+    ...(input.params.template === "top_burner"
+      ? { roster: input.members?.map((member) => member.builderId) }
+      : {}),
+  });
+  if (!validated.success) return { ok: false, error: "Those parameters do not make a market." };
+
+  const params = validated.data;
+  const periodEnd = periodClosesAt(params.period);
+  const closesAt =
+    params.template === "threshold" ? new Date(`${params.period.start}T00:00:00.000Z`) : periodEnd;
 
   if (closesAt.getTime() - now.getTime() < MIN_OPEN_MINUTES * 60_000) {
+    if (params.template === "threshold") {
+      return {
+        ok: false,
+        error: `A threshold needs at least ${MIN_OPEN_MINUTES} minutes of trading before the week begins.`,
+      };
+    }
     return { ok: false, error: "That period is over. Pick the next one." };
   }
 
-  let outcomes: TemplateOutcome[];
-  try {
-    outcomes = buildTemplateOutcomes(params, input.members ?? []);
-  } catch {
-    return { ok: false, error: "There is nobody to put on the board yet." };
-  }
-
-  const scope = scopeOf(params);
   return {
     ok: true,
     value: {
@@ -160,12 +195,12 @@ export function planTemplateMarket(
       country: params.scope.kind === "country" ? params.scope.country : null,
       type: params.template,
       question: marketTemplateQuestion(params),
-      params: params as unknown as MarketParams,
+      params,
       b: liquidityFor(scope, input.audience, input.medianBalance),
       closesAt,
-      resolvesAt: resolutionTimeFor(closesAt),
-      outcomes,
-      autoKey: input.autoKey ?? null,
+      resolvesAt: resolutionTimeFor(periodEnd),
+      outcomes: buildTemplateOutcomes(params, input.members),
+      autoKey: marketKey(params),
     },
   };
 }

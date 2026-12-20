@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { betNet, betRecord, betState, winScenario } from "./bets";
+import { betLabel, betNet, betRecord, betState, winScenario } from "./bets";
 
 describe("winScenario", () => {
   it("pays one credit per share and shows the gap as profit", () => {
@@ -46,14 +46,19 @@ describe("betNet", () => {
 });
 
 describe("betRecord", () => {
-  it("counts only settled bets and sums their net", () => {
+  it("does not promise a refund to someone who sold out before a void", () => {
+    expect(betLabel({ state: "refunded", paid: 0 })).toBe("voided");
+    expect(betLabel({ state: "refunded", paid: 6 })).toBe("refunded");
+  });
+
+  it("omits voids from resolved bets and keeps their realised net", () => {
     expect(
       betRecord([
         { state: "won", net: 166.3383 },
         { state: "lost", net: -646 },
-        { state: "refunded", net: 0 },
+        { state: "refunded", net: 1 },
         { state: "open", net: null },
       ]),
-    ).toEqual({ settled: 3, won: 1, lost: 1, net: -479.6617 });
+    ).toEqual({ settled: 3, resolved: 2, won: 1, lost: 1, net: -478.6617 });
   });
 });

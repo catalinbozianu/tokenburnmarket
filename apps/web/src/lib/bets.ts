@@ -79,8 +79,8 @@ export interface BetFlows {
 
 /**
  * Realised result of a settled bet: everything that came back less everything
- * that went in. This is the number Credits Won sums, so a voided Market nets to
- * zero (less any loss already taken by selling) instead of counting as a loss.
+ * that went in. A void refunds open shares at remaining cost. Completed sales
+ * can still leave a realised gain or loss in Credits Won.
  */
 export function betNet(flows: BetFlows): number {
   return roundCredits(flows.paid + flows.sold - flows.bought);
@@ -91,11 +91,17 @@ export function isSettled(state: BetState): boolean {
   return state === "won" || state === "lost" || state === "even" || state === "refunded";
 }
 
+/** The API keeps its historic "refunded" state for voids, including sold-out bets. */
+export function betLabel(bet: { state: BetState; paid: number }) {
+  return bet.state === "refunded" && !bet.paid ? "voided" : bet.state;
+}
+
 /** Settled bets won and lost, and the realised net over them. Open ones are not in it. */
 export function betRecord(bets: readonly { state: BetState; net: number | null }[]) {
   const settled = bets.filter((bet) => bet.net !== null);
   return {
     settled: settled.length,
+    resolved: settled.filter((bet) => bet.state !== "refunded").length,
     won: settled.filter((bet) => bet.state === "won").length,
     lost: settled.filter((bet) => bet.state === "lost").length,
     net: roundCredits(settled.reduce((total, bet) => total + (bet.net ?? 0), 0)),

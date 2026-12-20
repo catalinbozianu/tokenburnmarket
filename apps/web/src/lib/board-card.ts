@@ -2,14 +2,15 @@
   The board share card, for a region and for a Community alike.
 
   A card has no query string, so it always shows the board's own default: this
-  week, by cost. Anything else is a link someone chose, not a link someone shares.
+  week, by tokens.
 */
-import { formatMetric } from "@/components/leaderboard/board-table";
+import { DEFAULT_METRIC } from "@/lib/leaderboard";
+import { formatBoardTotal, formatMetric } from "@/components/leaderboard/board-table";
 import { boardCard, CARD_BOARD_ROWS, type ShareCard } from "@/lib/share-cards";
 import { cachedBoard, type BoardScope } from "@/lib/leaderboard-queries";
 
 export const CARD_PERIOD = "week" as const;
-export const CARD_METRIC = "cost" as const;
+export const CARD_METRIC = DEFAULT_METRIC;
 
 export async function boardShareCard(
   scope: BoardScope,
@@ -35,6 +36,6 @@ export async function boardShareCard(
       handle: row.handle,
       value: formatMetric(row.value, CARD_METRIC),
     })),
-    total: board.total > 0 ? formatMetric(board.total, CARD_METRIC) : undefined,
+    total: board.total > 0 ? formatBoardTotal(board.total, CARD_METRIC) : undefined,
   });
 }

@@ -1,52 +1,34 @@
-/*
-  The latest settled Markets: who won and how much went to whom. This is where
-  "the house actually pays" becomes visible to people who did not bet, which is
-  half of why anyone bets the next time.
-*/
 import Link from "next/link";
-import { Badge } from "@/components/ui/badge";
+import { Glyph } from "@/components/ui/glyph";
+import { SectionHead } from "@/components/ui/page";
 import { formatCredits } from "@/lib/credits";
 import type { SettledMarket } from "@/lib/market-queries";
-import { scopeLabel } from "@/lib/markets";
+import { formatResolvesAt } from "@/lib/markets";
 
-export function SettledList({ markets }: { markets: readonly SettledMarket[] }) {
+export function SettledList({ markets, preview = false }: { markets: readonly SettledMarket[]; preview?: boolean }) {
   return (
     <section className="min-w-0">
-      <h2 className="type-label">recently settled</h2>
-      {markets.length === 0 ? (
-        <p className="mt-4 max-w-[48ch] text-[0.95rem] text-muted">
-          Nothing settled with bets on it yet. The first payout shows up here.
-        </p>
-      ) : (
-        <ol className="mt-4 rounded-(--radius-panel) border border-border bg-surface">
+      <SectionHead title="Recently settled" icon="flag" href={preview ? "/markets?tab=settled" : undefined} action="Results" />
+      {markets.length === 0 ? <p className="text-sm text-muted">The first market result will appear here.</p> : (
+        <ol className="panel divide-y divide-border-faint overflow-hidden">
           {markets.map((market) => (
-            <li key={market.id} className="border-b border-border-faint last:border-b-0">
-              <Link
-                href={`/m/${market.id}`}
-                className="block px-5 py-4 hover:bg-surface-raised sm:px-6"
-              >
-                <p className="text-[0.95rem]">{market.question}</p>
-                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                  {market.status === "resolved" ? (
-                    <>
-                      <Badge tone="won">won</Badge>
-                      <span className="text-[0.88rem]">{market.winnerLabel ?? "unknown"}</span>
-                    </>
-                  ) : (
-                    <Badge tone="neutral">voided</Badge>
-                  )}
-                  <span className="type-data text-[0.78rem] text-muted tabular-nums">
-                    {market.status === "resolved"
-                      ? market.paidBuilders > 0
-                        ? `paid ${formatCredits(market.paidOut)} to ${market.paidBuilders} of ${market.traders} ${market.traders === 1 ? "trader" : "traders"}`
-                        : `nobody backed it · ${market.traders} ${market.traders === 1 ? "trader" : "traders"} lost`
-                      : `refunded ${formatCredits(market.paidOut)}`}
-                  </span>
-                  <span className="type-label text-[0.6rem] text-subtle">
-                    {scopeLabel(market.scope)}
-                    {market.communityName ? ` · ${market.communityName}` : ""}
-                  </span>
+            <li key={market.id}>
+              <Link href={`/m/${market.id}`} className="group grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-4 py-4 hover:bg-surface-raised sm:px-6 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_auto]">
+                <div>
+                  <p className="font-medium tracking-tight wrap-anywhere group-hover:text-primary-text">{market.question}</p>
+                  <p className="mt-1 text-[.8rem] wrap-anywhere text-subtle">{market.communityName ?? market.scope} · {formatResolvesAt(market.resolvesAt)}</p>
                 </div>
+                <div className="col-start-1 min-w-0 text-sm lg:col-start-2">
+                  {market.status === "resolved" ? (
+                    <p className="flex items-center gap-2 font-medium text-won"><Glyph name="trophy" size={16} className="shrink-0" />
+                      <span className="wrap-anywhere">{market.winnerLabel ?? "Resolved"}</span></p>
+                  ) : <p className="font-medium text-muted">Voided</p>}
+                  <p className="mt-1 text-[.8rem] text-subtle">
+                    {market.traders === 0 ? "No trades" : market.status === "voided" ? `${formatCredits(market.paidOut)} cr refunded`
+                      : `${formatCredits(market.paidOut)} cr paid to ${market.paidBuilders} of ${market.traders} traders`}
+                  </p>
+                </div>
+                <Glyph name="chevron" className="col-start-2 row-span-2 row-start-1 text-subtle lg:col-start-3 lg:row-span-1" />
               </Link>
             </li>
           ))}

@@ -7,7 +7,7 @@
   /c/[slug]/leaderboard.
 */
 import { BoardSwitches, type BoardQuery } from "@/components/leaderboard/board-controls";
-import { BoardTable, formatMetric } from "@/components/leaderboard/board-table";
+import { BoardTable, formatBoardTotal } from "@/components/leaderboard/board-table";
 import { PERIOD_LABELS } from "@/lib/leaderboard";
 import { cachedBoard } from "@/lib/leaderboard-queries";
 
@@ -41,7 +41,7 @@ export async function CommunityBoard({
         rows={board.rows}
         metric={query.metric}
         label={`${community.name} · ${season}`}
-        caption={`${formatMetric(board.total, query.metric)} ${season}`}
+        caption={`${formatBoardTotal(board.total, query.metric)} ${season}`}
         empty="No burn here yet. Members show up within a few minutes of their first sync."
         showRankChange={query.period !== "all"}
       />

@@ -85,12 +85,12 @@ function ledgerWindow(range: DayRange): { from: string | null; until: string } {
  * a Market in it. Quarantined days are excluded outright (ADR 0003), which is
  * also why a day that is only Reported still counts, badged.
  */
-export async function boardEntries(
+async function boardPage(
   scope: BoardScope,
   range: DayRange,
   metric: Metric,
   limit: number,
-): Promise<BoardEntry[]> {
+): Promise<{ entries: BoardEntry[]; total: number }> {
   const window = ledgerWindow(range);
 
   const burn = db.$with("burn").as(
@@ -109,7 +109,7 @@ export async function boardEntries(
       .from(builderDays)
       .where(
         and(
-          sql`${builderDays.trustLevelMin} <> 'quarantined'`,
+          sql`${builderDays.trustLevelMin} <> 'quarantined' and (${builderDays.totalTokens} > 0 or ${builderDays.costUsd} > 0)`,
           range.start ? gte(builderDays.day, range.start) : undefined,
           lte(builderDays.day, range.end),
         ),
@@ -162,15 +162,23 @@ export async function boardEntries(
       totalTokens: sql<number>`coalesce(${burn.totalTokens}, 0)`,
       creditsWon: sql<number>`coalesce(${won.creditsWon}, 0)`,
       reported: sql<boolean>`coalesce(${burn.reported}, false)`,
+      // Window functions run before LIMIT, so regional previews and full boards agree.
+      total: sql<number>`sum(${value}) over ()`,
     })
     .from(builders)
     .leftJoin(burn, eq(burn.builderId, builders.id))
     .leftJoin(won, eq(won.builderId, builders.id))
-    .where(and(scopePredicate(scope), or(isNotNull(burn.builderId), isNotNull(won.builderId))))
+    .where(and(
+      scopePredicate(scope),
+      // Trading can earn a place on the winnings board, never on a usage board.
+      metric === "credits"
+        ? or(isNotNull(burn.builderId), isNotNull(won.builderId))
+        : isNotNull(burn.builderId),
+    ))
     .orderBy(sql`${value} desc`, builders.handle)
     .limit(limit);
 
-  return rows.map((row) => ({
+  const entries = rows.map((row) => ({
     builderId: row.builderId,
     handle: row.handle,
     avatarUrl: row.avatarUrl,
@@ -180,6 +188,13 @@ export async function boardEntries(
     creditsWon: Number(row.creditsWon),
     reported: Boolean(row.reported),
   }));
+  return { entries, total: Number(rows[0]?.total ?? 0) };
+}
+
+export async function boardEntries(
+  scope: BoardScope, range: DayRange, metric: Metric, limit: number,
+): Promise<BoardEntry[]> {
+  return (await boardPage(scope, range, metric, limit)).entries;
 }
 
 /*
@@ -209,7 +224,7 @@ export interface BoardRequest {
 export interface Board {
   rows: BoardRow[];
   range: DayRange;
-  /** Sum of the metric over the rows shown, for the panel header. */
+  /** Sum over everyone in scope, before the display limit. */
   total: number;
 }
 
@@ -220,13 +235,13 @@ export async function board(request: BoardRequest, now = new Date()): Promise<Bo
   const before =
     request.comparePrevious === false ? null : previousPeriodRange(request.period, now);
 
-  const [entries, previous] = await Promise.all([
-    boardEntries(request.scope, range, request.metric, limit),
+  const [{ entries, total }, previous] = await Promise.all([
+    boardPage(request.scope, range, request.metric, limit),
     before ? boardEntries(request.scope, before, request.metric, limit) : Promise.resolve(undefined),
   ]);
 
   const rows = rankEntries(entries, request.metric, previous);
-  return { rows, range, total: rows.reduce((sum, row) => sum + row.value, 0) };
+  return { rows, range, total };
 }
 
 /*
@@ -238,6 +253,6 @@ export async function board(request: BoardRequest, now = new Date()): Promise<Bo
 */
 export const cachedBoard = unstable_cache(
   (request: BoardRequest) => board(request),
-  ["leaderboard-board"],
+  ["leaderboard-board-v2"],
   { revalidate: SYNC_SLOT_HOURS * 3600, tags: ["leaderboard"] },
 );

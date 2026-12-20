@@ -4,31 +4,24 @@
 
 # tokenburnmarket
 
-**Bet your burn.** Play-money prediction markets and leaderboards for AI coding agent usage.
+**Who burns the most tokens?** Compete on AI coding usage, race other developer communities and predict the winners with play credits.
 
-Connect a machine to earn credits for measured usage and bet on who burns what next in your community, country or worldwide. Polymarket mechanics, no crypto, no cash in, no cash out.
+Start at `/communities` for league standings, `/compare` for a head-to-head chart, or `/markets` for open questions and your positions. Credits have no cash value.
 
 Built by [Formidable Builders](https://formidable.builders). Licensed under the [MIT + NO CLAUDE License (`MITNC-1.0`)](LICENSE). Commits before the switch to `MITNC-1.0` stay available under the MIT License, and vendored third-party files keep their original MIT headers.
 
-## Why this exists
-
-There are plenty of "who spent the most tokens" boards. Most rank raw spend, most are easy to game, and none of them are fun for a group of friends for longer than a week. tokenburnmarket changes what is being ranked: you win by predicting your crew's burn, not by having the biggest bill.
-
-- **Communities first.** Invite link, your own board, a fresh market every week.
-- **Bets settle on usage.** Markets resolve automatically from synced data. No manual judging.
-- **Whales do not own the game.** Credits mint on a curve that flattens above a daily kink, so betting skill matters more than budget.
-- **Honest about verification.** A device signature authenticates the uploader. Only server-fetched provider reports independently confirm usage.
-
 ## How it works
 
-1. Install the CLI (Node.js 22.15 or later), then `tokenburnmarket connect` to bind your machine. Approve the short code in the browser.
-2. The collector signs daily estimates, disjoint token counters and hashed identifiers. It reconciles T3 Code runtime records with [ccusage](https://github.com/ccusage/ccusage) history. Prompts and raw identifiers stay on your machine.
-3. `tokenburnmarket daemon install` starts a per-user service that uploads on the shared sync slots (00:00, 06:00, 12:00, 18:00 UTC); the MCP server does the same while an agent runs.
-4. Each closed day mints credits from your estimated cost (LiteLLM prices).
-5. Bet on markets: who burns most this week, will someone cross a threshold, who wins head to head, which model wins the race.
-6. Markets close, resolve from usage, and pay one credit per winning share.
+1. Install the collector with Node.js 22.15 or later. Run `tokenburnmarket connect` and approve the short code in your browser. The [setup guide](apps/web/src/app/docs/setup/page.tsx) covers updates and Antigravity discovery.
+2. Run `tokenburnmarket daemon install` for automatic uploads at the four UTC sync slots. Signed uploads include counts and hashed identifiers. Prompts stay on your machine.
+3. Join a public community. Each UTC day its top three eligible builders score up to 100 million points each. Your first current public community earns your points from the first full UTC day of membership. Share a weekly or monthly matchup link to follow the race.
+4. Earn credits on closed days. Choose an outcome and preview how your budget affects the price, or sell shares before trading closes. A winning share pays one credit. If a market is void, open shares are refunded at cost.
 
-New scores require collector **0.6.0** or later. They cover the last seven UTC days and use standard server prices. Completed Codex, Claude and Antigravity turns in T3 Code qualify when matched with history. Operators can also bind dedicated OpenAI or Anthropic API keys for direct reporting. Other file totals alone cannot earn points. Earlier scores are preserved. See [measurement rules](docs/adr/0009-usage-measurement.md) and [collector coverage](packages/cli/README.md#usage-sources).
+### What counts
+
+Collector **0.6.0+** and the measurement service score the eligible subset of the latest seven UTC days, including today, at standard server prices. Completed Codex, Claude and Antigravity turns in T3 Code must match local history. Local records can be edited. The independent alternative is a server-fetched OpenAI or Anthropic report for a dedicated API key configured by an operator. Unsupported local totals cannot earn new points. Earlier accepted scores are preserved.
+
+The league and newly opened markets require positive, checked usage with qualifying evidence. Duplicates, reported totals and quarantined rows are excluded. Existing markets keep their original rules and trades. See [competition and settlement](docs/adr/0010-community-league-and-market-rules.md) and [collector coverage](packages/cli/README.md#usage-sources).
 
 ## Repository
 
@@ -52,8 +45,10 @@ pnpm install
 cp .env.example apps/web/.env.local          # Neon DATABASE_URL, AUTH_SECRET, GitHub OAuth id + secret
 pnpm --filter @tokenburnmarket/web db:migrate   # apply migrations to that database
 pnpm dev                                      # web on http://localhost:3000
-pnpm check && pnpm test && pnpm build
+pnpm check && pnpm test && pnpm lint && pnpm build
 ```
+
+Use a disposable test database for integration and browser tests. Tests write fixtures to the configured database.
 
 Without a GitHub OAuth app, set `DEV_USER` to a GitHub handle and `/signin` offers a local
 sign-in as that Builder. That provider is never registered in production.
@@ -67,6 +62,7 @@ Schema lives in `apps/web/src/db/schema.ts`. After changing it, run
 - [ADR 0002](docs/adr/0002-lmsr-house-backed-market-maker.md) LMSR house-backed market maker
 - [ADR 0003](docs/adr/0003-receipt-streams-and-trust-levels.md) Signed syncs, receipt streams, trust levels
 - [ADR 0004](docs/adr/0004-curved-daily-credit-mint.md) Curved daily credit mint
+- [ADR 0010](docs/adr/0010-community-league-and-market-rules.md) Community scoring, market terms and settlement
 - [v1 spec](docs/superpowers/specs/2026-08-17-tokenburnmarket-v1-design.md)
 
 ## Contributing
@@ -106,7 +102,3 @@ For preview deployments, add a second OAuth app whose callback is the preview UR
 ### Cron schedules
 
 All three crons run inside the midnight sync slot so they share one database wake-up (ADR 0005). `/api/cron/markets` runs at 00:05 UTC, opening a global Model Race from the top models of the trailing seven UTC days while keeping Community markets weekly. `/api/cron/resolve` runs at 00:10 UTC. `/api/cron/mint` runs at 00:20 UTC and also prunes Receipt Streams older than seven days. Deployment Protection is switched off for this project because the app is public and the cron endpoints authenticate with `CRON_SECRET`.
-
-## Status
-
-Pre-alpha, deployed. Landing, boards, communities, connect, sync, markets and docs are live at the URL above. Sign-in waits on the GitHub OAuth app. Follow the issues.

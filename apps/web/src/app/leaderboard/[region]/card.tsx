@@ -4,7 +4,7 @@ import { scopeForRegion } from "@/lib/leaderboard-queries";
 import { regionBySlug } from "@/lib/regions";
 import { siteCard } from "@/lib/share-cards";
 
-/** The region board card: top five, this week, by cost. */
+/** The region board card: top five, this week, by tokens. */
 export const alt = "A region leaderboard on tokenburnmarket.";
 export const size = CARD_SIZE;
 export const contentType = "image/png";

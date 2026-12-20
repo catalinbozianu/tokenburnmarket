@@ -1,27 +1,9 @@
-/*
-  The docs index of record. The rail beside every page and the list on the
-  overview page both read it, so a new page is added in one place.
-*/
+/** Shared navigation and overview, in the order a new builder needs them. */
 export const DOCS_PAGES = [
-  { href: "/docs", label: "Overview", blurb: "What this is, and the shortest path through it." },
-  {
-    href: "/docs/setup",
-    label: "Setup",
-    blurb: "Give your agent one prompt. It installs the collector and keeps usage synced.",
-  },
-  {
-    href: "/docs/verification",
-    label: "Verification",
-    blurb: "Trust levels, receipt streams, the checks, and what verified does not mean.",
-  },
-  {
-    href: "/docs/markets",
-    label: "Markets",
-    blurb: "The four templates, how prices move, slippage, resolution, holds and voids.",
-  },
-  {
-    href: "/docs/credits",
-    label: "Credits",
-    blurb: "The mint curve, the reported discount, the signup grant, no cash.",
-  },
+  { href: "/docs", label: "Overview", icon: "book", blurb: "Find your way around." },
+  { href: "/docs/setup", label: "Setup", icon: "computer", blurb: "Install the collector, connect a machine and check your first sync." },
+  { href: "/docs/verification", label: "Verification", icon: "verified", blurb: "See which tokens count, how they’re priced and why a local estimate can differ." },
+  { href: "/docs/competition", label: "Communities", icon: "trophy", blurb: "Pick your team and see how a day’s usage turns into league points." },
+  { href: "/docs/markets", label: "Markets", icon: "market", blurb: "Read a quote, check the question and understand what happens at settlement." },
+  { href: "/docs/credits", label: "Credits", icon: "credits", blurb: "Follow the daily calculation from measured usage to your balance." },
 ] as const;

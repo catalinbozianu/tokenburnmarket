@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { Badge } from "@/components/ui/badge";
+import { Glyph } from "@/components/ui/glyph";
 import { Button } from "@/components/ui/button";
 import { fingerprintOf, readConnectCode } from "@/lib/connect";
 import { connectCodeState, normalizeConnectCode } from "@/lib/connect-codes";
@@ -16,15 +17,15 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-const panel = "rounded-(--radius-panel) border border-border bg-surface p-6 sm:p-8";
+const panel = "panel min-w-0 wrap-anywhere p-5 sm:p-8";
 
 /** One shell for every outcome, so the page never jumps between layouts. */
 function Shell({ step, title, children }: { step: string; title: string; children: React.ReactNode }) {
   return (
-    <section className="mx-auto grid max-w-[1200px] gap-12 px-4 pb-24 pt-16 sm:px-6 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16 lg:px-12 lg:pt-24">
+    <section className="shell page grid items-start gap-8 lg:grid-cols-[0.9fr_1.1fr] lg:gap-16 lg:pt-24">
       <div>
-        <p className="type-label rise" style={{ "--i": 0 } as React.CSSProperties}>
-          {step}
+        <p className="eyebrow rise" style={{ "--i": 0 } as React.CSSProperties}>
+          <Glyph name="computer" />{step}
         </p>
         <h1 className="type-title rise mt-4" style={{ "--i": 1 } as React.CSSProperties}>
           {title}
@@ -33,8 +34,7 @@ function Shell({ step, title, children }: { step: string; title: string; childre
           className="rise mt-4 max-w-[38ch] text-[0.95rem] text-muted"
           style={{ "--i": 2 } as React.CSSProperties}
         >
-          A device signs everything it uploads. Approving binds its key to your account, and you can
-          revoke it from settings at any time.
+          Approve only a connection you started. Match the code and fingerprint with your terminal. You can revoke the device in settings.
         </p>
       </div>
       <div className={`rise ${panel}`} style={{ "--i": 2 } as React.CSSProperties}>
@@ -48,7 +48,7 @@ function Dead({ title, message }: { title: string; message: string }) {
   return (
     <Shell step="connect a device" title={title}>
       <p className="text-[0.95rem] text-muted">{message}</p>
-      <div className="signal-rail my-7" aria-hidden />
+      <div className="my-7 border-t border-border" aria-hidden />
       <p className="type-data text-[0.85rem] text-subtle">$ npx tokenburnmarket connect</p>
     </Shell>
   );
@@ -70,7 +70,7 @@ export default async function ConnectPage({ params, searchParams }: PageProps<"/
           Back to your terminal. It is syncing this machine now, which takes a moment the first
           time, then it prints the link to your profile and how to keep it synced.
         </p>
-        <div className="signal-rail my-7" aria-hidden />
+        <div className="my-7 border-t border-border" aria-hidden />
         <Button as={Link} href="/settings" variant="secondary">
           See your devices
         </Button>
@@ -110,7 +110,7 @@ export default async function ConnectPage({ params, searchParams }: PageProps<"/
 
   return (
     <Shell step="connect a device" title="Approve this device?">
-      <dl className="grid grid-cols-[auto_1fr] gap-x-8 gap-y-3">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3">
         <dt className="type-label self-center">device</dt>
         <dd className="type-data text-[0.95rem] text-foreground">{row.deviceName}</dd>
         <dt className="type-label self-center">code</dt>
@@ -122,12 +122,11 @@ export default async function ConnectPage({ params, searchParams }: PageProps<"/
       </dl>
 
       <p className="mt-6 text-[0.85rem] text-subtle">
-        The same fingerprint is printed on the machine that asked. If it does not match, reject.
-        Approve only a code you started in your own terminal: the device uploads usage to your
-        account.
+        Match this fingerprint with the one in your terminal. Reject the request if they differ or you didn’t start it.
+        Your public profile shows counted usage totals by agent and model. Prompts and paths stay on your machine.
       </p>
 
-      <div className="signal-rail my-7" aria-hidden />
+      <div className="my-7 border-t border-border" aria-hidden />
 
       <form id="approve" action={approveDevice}>
         <input type="hidden" name="code" value={row.code} />
@@ -135,7 +134,7 @@ export default async function ConnectPage({ params, searchParams }: PageProps<"/
           <input type="checkbox" name="trade" className="mt-1 size-4 accent-(--primary)" />
           <span>
             Let this device place bets with my credits. Agents use this to trade through the MCP
-            server. You can change it in settings.
+            server. Recent trades show your handle, shares and credits. You can change access in settings.
           </span>
         </label>
       </form>

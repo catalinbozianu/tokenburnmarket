@@ -9,7 +9,7 @@ import type { ComponentPropsWithoutRef, ElementType } from "react";
 type Variant = "primary" | "secondary" | "ghost";
 
 const base =
-  "inline-flex h-10 items-center justify-center gap-2 rounded-(--radius-control) px-4 text-sm font-medium " +
+  "inline-flex min-h-10 items-center justify-center gap-2 rounded-(--radius-control) px-4 py-2 text-sm font-semibold tracking-[-0.012em] " +
   "transition-[background-color,border-color,color,transform] duration-150 ease-(--ease-out-expo) " +
   "active:translate-y-px disabled:pointer-events-none disabled:opacity-50 whitespace-nowrap";
 
@@ -17,7 +17,7 @@ const variants: Record<Variant, string> = {
   primary:
     "bg-primary text-primary-foreground hover:bg-primary-hover",
   secondary:
-    "border border-border-strong text-foreground hover:border-primary-border hover:bg-primary-subtle",
+    "border border-border-strong bg-surface text-foreground hover:border-subtle hover:bg-surface-raised",
   ghost: "text-muted hover:text-foreground hover:bg-surface-raised",
 };
 

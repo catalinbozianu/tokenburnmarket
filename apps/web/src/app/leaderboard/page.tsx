@@ -10,7 +10,7 @@ export async function generateMetadata({
   const { period } = parseBoardQuery(await searchParams);
   const title = boardTitle(WORLD.name, period);
   const description =
-    "Who is burning the most on AI coding agents, by week, month or all time. World, continent and country boards.";
+    "Who burns the most tokens? See the weekly, monthly and all-time rankings for the world, continents and countries.";
 
   return {
     title,

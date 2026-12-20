@@ -102,8 +102,32 @@ describe("param validation", () => {
     expect(MarketTemplateParamsSchema.safeParse(params).success).toBe(false);
   });
 
+  it("requires a nonempty private roster only on new country model races", () => {
+    const country = { ...modelRace, scope: { kind: "country", country: "RO", countryName: "Romania" } };
+    const frozen = { ...country, rulesVersion: 2, roster: [ALEX, THEO] };
+    expect(parseTemplateParams(country)).toEqual(country);
+    expect(parseTemplateParams(frozen)).toEqual(frozen);
+    expect(parseTemplateParams({ ...country, rulesVersion: 2 })).toBeNull();
+    expect(parseTemplateParams({ ...country, roster: [ALEX] })).toBeNull();
+    expect(parseTemplateParams({ ...frozen, roster: [] })).toBeNull();
+    expect(parseTemplateParams({ ...frozen, roster: [ALEX, ALEX] })).toBeNull();
+    expect(parseTemplateParams({ ...frozen, scope: modelRace.scope })).toBeNull();
+    const rules = marketTemplateRulesText(MarketTemplateParamsSchema.parse(frozen));
+    expect(rules).toContain("builders in Romania when the market opened");
+    expect(rules).not.toContain(ALEX);
+  });
+
   it("rejects unknown keys, so a param a resolver ignores cannot be stored", () => {
     expect(MarketTemplateParamsSchema.safeParse({ ...topBurner, winner: ALEX }).success).toBe(false);
+  });
+
+  it("fails closed on a malformed or unrecognised scoring version", () => {
+    const frozen = { ...topBurner, rulesVersion: 2, roster: [ALEX, THEO] };
+    expect(parseTemplateParams(frozen)).toEqual(frozen);
+    expect(parseTemplateParams({ ...frozen, rulesVersion: 3 })).toBeNull();
+    expect(parseTemplateParams({ ...frozen, roster: [ALEX, ALEX] })).toBeNull();
+    expect(parseTemplateParams({ ...topBurner, rulesVersion: 2 })).toBeNull();
+    expect(parseTemplateParams({ ...topBurner, roster: [ALEX, THEO] })).toBeNull();
   });
 
   it("reads stored params back, and says no to params that are not a template", () => {
@@ -114,6 +138,27 @@ describe("param validation", () => {
 });
 
 describe("outcomes", () => {
+  it("only pools runners who cannot fit on a version 2 book", () => {
+    const runners = members(MAX_TEMPLATE_OUTCOMES);
+    const frozen = {
+      ...topBurner, rulesVersion: 2 as const, roster: runners.map((runner) => runner.builderId),
+    };
+    const named = buildTemplateOutcomes(frozen, runners);
+    expect(named.map((row) => row.label)).toEqual(runners.map((runner) => `@${runner.handle}`));
+    expect(marketTemplateRulesText(frozen)).toContain("Only verified usage");
+    expect(marketTemplateRulesText(frozen)).toContain("More tokens break a cost tie.");
+    expect(marketTemplateRulesText(frozen)).toContain("A tie on both");
+    expect(marketTemplateRulesText(frozen)).toContain("refunds open shares at cost");
+    expect(marketTemplateRulesText(frozen)).not.toContain("Someone else");
+
+    const large = members(MAX_TEMPLATE_OUTCOMES + 1);
+    const pooled = { ...frozen, roster: large.map((runner) => runner.builderId) };
+    const book = buildTemplateOutcomes(pooled, large);
+    expect(book).toHaveLength(MAX_TEMPLATE_OUTCOMES);
+    expect(book.at(-1)?.label).toBe(SOMEONE_ELSE_LABEL);
+    expect(marketTemplateRulesText(pooled)).toContain("Someone else");
+  });
+
   it("names every member and adds someone else", () => {
     const rows = buildTopBurnerOutcomes(members(3));
     expect(rows.map((row) => row.label)).toEqual([

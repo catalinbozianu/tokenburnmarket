@@ -5,9 +5,9 @@
   daily, repeat runs are harmless, and every Market it opens is tradeable.
 */
 import { describe, expect, it } from "vitest";
-import { autoMarketKey } from "@tokenburnmarket/core";
+import { autoMarketKey, nextUtcWeek, utcDayOf, utcWeekOf, type MarketTemplateParams } from "@tokenburnmarket/core";
 import { runAutoMarkets, type AutoCommunity, type AutoMarketStore } from "./auto-markets";
-import { type MarketPlan } from "./market-templates";
+import { planTemplateMarket, type MarketPlan } from "./market-templates";
 
 const MONDAY = new Date("2026-08-17T00:05:00.000Z");
 const TUESDAY = new Date("2026-08-18T00:05:00.000Z");
@@ -60,13 +60,63 @@ function memoryStore(
     adminBuilderId: async () => (options.admin === undefined ? ADMIN : options.admin),
     // The unique `auto_key` column, in one line.
     create: async (plan, createdBy) => {
-      if (keys.has(plan.autoKey!)) return false;
-      keys.add(plan.autoKey!);
+      if (keys.has(plan.autoKey)) return false;
+      keys.add(plan.autoKey);
       written.push({ plan, createdBy });
       return true;
     },
   };
 }
+
+describe("market creation rules", () => {
+  const scope = { kind: "community", communityId: COMMUNITY, communityName: "Formidable" } as const;
+  const other = { ...scope, communityId: ADMIN, communityName: "Another team" };
+  const period = nextUtcWeek(MONDAY);
+  const [a, b, c] = [member(1), member(2), member(3)];
+
+  function plan(params: MarketTemplateParams) {
+    const planned = planTemplateMarket({ params, audience: 3, members: [a, b, c] }, MONDAY);
+    if (!planned.ok) throw new Error(planned.error);
+    return planned.value;
+  }
+
+  it("uses the same book for the form and cron without conflating daily and weekly races", () => {
+    const week = utcWeekOf(MONDAY);
+    const day = utcDayOf(MONDAY);
+    const top = plan({ template: "top_burner", period: week, scope });
+    expect(top.autoKey).toBe(autoMarketKey("top_burner", COMMUNITY, week));
+    expect(top.params).toMatchObject({ rulesVersion: 2, roster: [a.builderId, b.builderId, c.builderId] });
+    expect(top.outcomes.map((row) => row.label)).toEqual(["@member1", "@member2", "@member3"]);
+
+    const race = { template: "model_race" as const, scope: { kind: "global" as const }, models: ["a", "b"] };
+    const daily = plan({ ...race, period: day });
+    expect(daily.autoKey).toBe(autoMarketKey("model_race", "global", day));
+    expect(plan({ ...race, period: week }).autoKey).not.toBe(daily.autoKey);
+  });
+
+  it("does not subsidise the same race twice when its sides reverse", () => {
+    const race = { template: "head_to_head" as const, scope, period };
+    const key = plan({ ...race, pair: [a, b] }).autoKey;
+    expect(plan({ ...race, pair: [b, a] }).autoKey).toBe(key);
+    expect(plan({ ...race, scope: other, pair: [b, a] }).autoKey).toBe(key);
+    expect(plan({ ...race, period: utcWeekOf(MONDAY), pair: [a, b] }).autoKey).not.toBe(key);
+    expect(plan({ ...race, pair: [a, c] }).autoKey).not.toBe(key);
+  });
+
+  it("closes thresholds before measurement, keeps late syncs and limits each target to one amount", () => {
+    const params = {
+      template: "threshold" as const, scope, period, threshold: { ...a, costUsd: 50 },
+    };
+    const market = plan(params);
+    expect(market.closesAt.toISOString()).toBe("2026-08-24T00:00:00.000Z");
+    expect(market.resolvesAt.toISOString()).toBe("2026-09-01T00:00:00.000Z");
+    expect(plan({ ...params, threshold: { ...a, costUsd: 50.01 } }).autoKey).toBe(market.autoKey);
+    expect(plan({ ...params, scope: other, threshold: { ...a, costUsd: 250 } }).autoKey).toBe(market.autoKey);
+    expect(plan({ ...params, threshold: { ...b, costUsd: 50 } }).autoKey).not.toBe(market.autoKey);
+    expect(planTemplateMarket({ params, audience: 1 }, MONDAY).ok).toBe(false);
+    expect(planTemplateMarket({ params, audience: 2 }, NEXT_MONDAY).ok).toBe(false);
+  });
+});
 
 describe("automatic market creation", () => {
   it("opens a top burner per community and one global model race", async () => {
@@ -158,12 +208,13 @@ describe("automatic market creation", () => {
     expect(modelRace.plan.b).toBe(1000); // everyone's median (2,124.7), halved, capped
   });
 
-  it("skips a community with nobody in it rather than opening an empty board", async () => {
-    const store = memoryStore({ communities: [community({ members: [] })] });
-    const run = await runAutoMarkets(store, MONDAY);
-
-    expect(run.declined[0].reason).toBe("no members");
-    expect(store.written.map((row) => row.plan.type)).toEqual(["model_race"]);
+  it("skips empty and solo communities", async () => {
+    for (const members of [[], [member(1)]]) {
+      const store = memoryStore({ communities: [community({ members })] });
+      const run = await runAutoMarkets(store, MONDAY);
+      expect(run.declined[0].reason).toBe("fewer than two members");
+      expect(store.written.map((row) => row.plan.type)).toEqual(["model_race"]);
+    }
   });
 
   it("skips the model race when no admin exists to open it", async () => {

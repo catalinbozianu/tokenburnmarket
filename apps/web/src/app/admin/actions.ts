@@ -5,7 +5,7 @@
   the page: hiding the page is decoration, this is the check that counts.
 */
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { auth } from "@/auth";
 import { isAdmin } from "@/lib/admin";
 import { applyReview, isReviewDecision, normalizeNote } from "@/lib/admin-review";
@@ -34,6 +34,7 @@ export async function reviewQuarantinedUsage(formData: FormData) {
   });
 
   // A cleared row changes a Builder-day, which every board and profile reads.
+  updateTag("leaderboard");
   revalidatePath("/admin");
   revalidatePath("/leaderboard");
 }

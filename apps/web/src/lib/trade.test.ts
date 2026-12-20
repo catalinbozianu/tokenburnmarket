@@ -1,12 +1,46 @@
 import { lmsrQuote, roundCredits } from "@tokenburnmarket/core";
 import { describe, expect, it } from "vitest";
-import { planTrade, type TradeBook, type TradeRequest, type TraderState } from "./trade";
+import { participantLimit, planTrade, type TradeBook, type TradeRequest, type TraderState } from "./trade";
 
 const NOW = new Date("2026-08-17T12:00:00Z");
+
+it("identifies the subject of a new threshold by immutable builder id", () => {
+  const builderId = crypto.randomUUID();
+  const legacy = {
+    template: "threshold",
+    scope: { kind: "community", communityName: "Test", communityId: crypto.randomUUID() },
+    period: { start: "2026-08-17", end: "2026-08-23" },
+    threshold: { builderId, handle: "former-name", costUsd: 50 },
+  };
+  const current = { ...legacy, rulesVersion: 2 };
+  expect(participantLimit(current, builderId)).toBe("threshold");
+  expect(participantLimit(current, crypto.randomUUID())).toBeNull();
+  expect(participantLimit(legacy, builderId)).toBeNull();
+  expect(participantLimit({}, builderId)).toBeNull();
+});
+
+it("limits racers to their own side, including the pooled outcome, only under the new terms", () => {
+  const roster = Array.from({ length: 10 }, () => crypto.randomUUID());
+  const race = {
+    template: "top_burner", rulesVersion: 2, roster,
+    scope: { kind: "community", communityName: "Test", communityId: crypto.randomUUID() },
+    period: { start: "2026-08-17", end: "2026-08-23" },
+  };
+  expect(participantLimit(race, roster[1])).toEqual({ onlyOutcome: 1 });
+  expect(participantLimit(race, roster[9])).toEqual({ onlyOutcome: 7 });
+  expect(participantLimit(race, crypto.randomUUID())).toBeNull();
+  const pair = {
+    template: "head_to_head", scope: race.scope, period: race.period,
+    pair: [{ builderId: roster[1], handle: "one" }, { builderId: roster[0], handle: "two" }],
+  };
+  expect(participantLimit(pair, roster[0])).toBeNull();
+  expect(participantLimit({ ...pair, rulesVersion: 2 }, roster[0])).toEqual({ onlyOutcome: 1 });
+});
 
 function book(sharesOutstanding: number[] = [0, 0], overrides: Partial<TradeBook> = {}): TradeBook {
   return {
     status: "open",
+    opensAt: new Date("2026-08-17T00:00:00Z"),
     closesAt: new Date("2026-08-24T00:00:00Z"),
     b: 50,
     outcomeIds: sharesOutstanding.map((_, index) => `o${index}`),
@@ -75,6 +109,59 @@ describe("planTrade pricing", () => {
 });
 
 describe("planTrade refusals", () => {
+  it("only takes trades in the half-open trading window", () => {
+    const market = book();
+    const before = new Date(market.opensAt.getTime() - 1);
+    expect(planTrade(market, trader(), request(), before)).toMatchObject({ code: "market_closed" });
+    expect(planTrade(market, trader(), request(), market.opensAt).ok).toBe(true);
+    expect(planTrade(market, trader(), request(), market.closesAt)).toMatchObject({
+      code: "market_closed",
+    });
+  });
+
+  it("checks share amounts even when the caller skipped form validation", () => {
+    for (const shares of [-1, 0, 0.00001, NaN, Infinity, 100_001]) {
+      expect(planTrade(book(), trader(), request({ shares }), NOW)).toMatchObject({
+        code: "invalid_amount",
+      });
+    }
+  });
+
+  it("won't deduct more shares than it priced when holdings disagree with the book", () => {
+    const plan = planTrade(
+      book([3, 0]),
+      trader({ positionShares: 5 }),
+      request({ side: "sell", shares: 4 }),
+      NOW,
+    );
+    expect(plan).toMatchObject({ code: "insufficient_shares" });
+  });
+
+  it("keeps shares in the account if their sale would round down to nothing", () => {
+    const plan = planTrade(
+      book([3, 100_000]),
+      trader({ positionShares: 3 }),
+      request({ side: "sell", shares: 3 }),
+      NOW,
+    );
+    expect(plan).toMatchObject({ code: "invalid_amount" });
+  });
+
+  it("keeps a buy within its budget even if the price move is small or accepted", () => {
+    const cost = lmsrQuote([0, 0], 50, 0, "buy", 10).credits;
+    for (const acceptSlippage of [false, true]) {
+      const limits = { maxCredits: cost - 0.0001, previewAveragePrice: cost / 10, acceptSlippage };
+      expect(planTrade(book(), trader(), request(limits), NOW)).toMatchObject({
+        code: "price_moved",
+        quote: { credits: cost },
+      });
+    }
+    expect(planTrade(book(), trader(), request({ maxCredits: cost }), NOW).ok).toBe(true);
+    expect(planTrade(book(), trader(), request({ maxCredits: NaN }), NOW)).toMatchObject({
+      code: "invalid_amount",
+    });
+  });
+
   it("refuses a market that is not open", () => {
     for (const status of ["closed", "resolved", "voided"] as const) {
       expect(planTrade(book([0, 0], { status }), trader(), request(), NOW)).toMatchObject({

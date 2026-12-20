@@ -27,7 +27,7 @@ import type {
 /** One Builder's Usage over a Market's period, as the resolver reads it. */
 export interface BuilderUsageSnapshot {
   builderId: string;
-  /** Handle, which is the last tie-break: an answer must not depend on row order. */
+  /** Only the original Top Burner used the handle as a last tie-break. */
   handle: string;
   /** Cost in USD over the period, Quarantined days excluded. */
   costUsd: number;
@@ -41,6 +41,8 @@ export interface BuilderUsageSnapshot {
 export interface ModelUsageSnapshot {
   model: string;
   totalTokens: number;
+  /** Version 2 groups directly by model and carries its review flag with the sum. */
+  quarantined?: boolean;
 }
 
 /**
@@ -102,35 +104,40 @@ function referencedBuilders(
       const pair = params.pair.map((builder) => builder.builderId);
       return snapshot.builders.filter((builder) => pair.includes(builder.builderId));
     }
-    /*
-      Top Burner and Model Race are settled by comparing everyone in scope, so
-      every Builder in scope is referenced: a held-back day anywhere could be
-      the one that changes the ranking.
-    */
-    case "top_burner":
+    case "top_burner": {
+      if (!params.roster) return snapshot.builders;
+      const roster = new Set(params.roster);
+      return snapshot.builders.filter((builder) => roster.has(builder.builderId));
+    }
     case "model_race":
       return snapshot.builders;
   }
 }
 
-/** Cost first, tokens next, handle last, so ranking never depends on row order. */
+/** Cost first, tokens next. */
 function byBurn(a: BuilderUsageSnapshot, b: BuilderUsageSnapshot): number {
   if (a.costUsd !== b.costUsd) return b.costUsd - a.costUsd;
-  if (a.totalTokens !== b.totalTokens) return b.totalTokens - a.totalTokens;
-  return a.handle < b.handle ? -1 : a.handle > b.handle ? 1 : 0;
+  return b.totalTokens - a.totalTokens;
 }
 
-function resolveTopBurner(snapshot: ResolutionSnapshot): MarketResolution {
-  const ranked = snapshot.builders.filter((builder) => builder.costUsd > 0).sort(byBurn);
+function resolveTopBurner(params: TopBurnerParams, runners: readonly BuilderUsageSnapshot[]): MarketResolution {
+  const ranked = runners.filter((builder) => builder.costUsd > 0).sort((a, b) => {
+    const difference = byBurn(a, b);
+    if (difference || params.rulesVersion === 2) return difference;
+    return a.handle < b.handle ? -1 : a.handle > b.handle ? 1 : 0;
+  });
   const leader = ranked[0];
   if (!leader) return { kind: "void", reason: "Nobody in scope burned anything over the period." };
+  if (params.rulesVersion === 2 && ranked[1] && byBurn(leader, ranked[1]) === 0) {
+    return { kind: "void", reason: "The leaders tied on verified usage cost and tokens." };
+  }
   return win({ kind: "builder", builderId: leader.builderId });
 }
 
 function resolveThreshold(params: ThresholdParams, snapshot: ResolutionSnapshot): MarketResolution {
   /*
-    A Builder with no Usage at all is not missing data, it is a Builder who
-    burned nothing: the amount was not reached, which is what the rules say.
+    Under the original rules an absent Builder burned nothing. Version 2
+    already checked for positive verified cost before calling this.
   */
   const builder = snapshot.builders.find((row) => row.builderId === params.threshold.builderId);
   const cost = builder?.costUsd ?? 0;
@@ -187,13 +194,37 @@ export function resolveMarket(
   params: MarketTemplateParams,
   snapshot: ResolutionSnapshot,
 ): MarketResolution {
-  if (referencedBuilders(params, snapshot).some((builder) => builder.quarantined)) {
+  const runners = referencedBuilders(params, snapshot);
+  if (
+    runners.some((builder) => builder.quarantined) ||
+    (params.template === "model_race" && snapshot.models.some((model) => model.quarantined))
+  ) {
     return { kind: "hold", reason: QUARANTINE_HOLD_REASON };
+  }
+
+  // Missing evidence never buys a win on an inactive opponent or an "under".
+  // The store groups by builder/model, so each active runner counts once.
+  if (params.rulesVersion === 2) {
+    if (params.template === "model_race") {
+      if (snapshot.models.filter((model) => model.totalTokens > 0).length < 2) {
+        return { kind: "void", reason: "Fewer than two models had verified tokens." };
+      }
+    } else {
+      const required = params.template === "threshold" ? 1 : 2;
+      if (runners.filter((builder) => builder.costUsd > 0).length < required) {
+        return {
+          kind: "void",
+          reason: required === 1
+            ? "The named builder had no verified usage cost."
+            : "Fewer than two eligible builders had verified usage cost.",
+        };
+      }
+    }
   }
 
   switch (params.template) {
     case "top_burner":
-      return resolveTopBurner(snapshot);
+      return resolveTopBurner(params, runners);
     case "threshold":
       return resolveThreshold(params, snapshot);
     case "head_to_head":

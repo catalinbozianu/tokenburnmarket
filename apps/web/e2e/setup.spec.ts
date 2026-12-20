@@ -2,7 +2,8 @@ import { expect, test } from "@playwright/test";
 import { and, eq } from "drizzle-orm";
 import { generateDeviceKeyPair } from "@tokenburnmarket/core";
 import { db } from "../src/db";
-import { builders, deviceConnectCodes } from "../src/db/schema";
+import { generateInviteCode } from "../src/lib/communities";
+import { builders, communities, deviceConnectCodes, memberships, trades } from "../src/db/schema";
 
 let handle: string;
 let code: string | undefined;
@@ -113,4 +114,72 @@ test("signed-in setup stays discoverable through connection and revocation", asy
     await expect(page.getByRole("link", { name: "Connect another computer", exact: true })).toHaveCount(0);
   });
   expect(browserErrors).toEqual([]);
+});
+
+test("an invite requires confirmation, then the member can open and trade a unique market", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.route("https://github.com/*.png", (route) =>
+    route.fulfill({ contentType: "image/png", body: AVATAR_PNG }),
+  );
+  const id = crypto.randomUUID();
+  const slug = `market-test-${id.slice(0, 10)}`;
+  const oldCode = generateInviteCode(), freshCode = generateInviteCode();
+  await db.insert(builders).values({ id, handle: slug, githubId: `test:${id}` });
+  try {
+    const [team] = await db.insert(communities).values({
+      name: slug, slug, ownerId: id, inviteCode: oldCode, visibility: "unlisted",
+    }).returning({ id: communities.id });
+    await db.insert(memberships).values({ communityId: team.id, builderId: id, role: "owner" });
+    const roster = () => db.select().from(memberships).where(eq(memberships.communityId, team.id));
+
+    await page.goto(`/join/${oldCode}`);
+    await page.getByRole("button", { name: `Sign in as ${handle}`, exact: true }).click();
+    await expect(page.getByRole("heading", { name: `Join ${slug}?` })).toBeVisible();
+    expect(await roster()).toHaveLength(1);
+    // A code rotated while a confirmation page was open cannot grant access.
+    await db.update(communities).set({ inviteCode: freshCode }).where(eq(communities.id, team.id));
+    await page.getByRole("button", { name: "Join community" }).click();
+    await expect(page.getByRole("heading", { name: "This invite has expired" })).toBeVisible();
+    expect(await roster()).toHaveLength(1);
+    await page.goto(`/join/${freshCode}`);
+    await page.getByRole("button", { name: "Join community" }).click();
+    await expect(page).toHaveURL(new RegExp(`/c/${slug}$`));
+    expect(await roster()).toHaveLength(2);
+    await page.goto("/compare");
+    await expect(page.locator("main")).not.toContainText(slug);
+
+    const create = async () => {
+      await page.goto(`/markets/new?community=${slug}&template=head_to_head`);
+      await page.getByText("Next week", { exact: true }).click();
+      await page.getByRole("button", { name: "Open market", exact: true }).click();
+    };
+    await create();
+    await expect(page).toHaveURL(/\/m\/[0-9a-f-]{36}$/);
+    const path = new URL(page.url()).pathname;
+    const side = page.getByLabel("Outcome", { exact: true });
+    const own = await side.inputValue();
+    await side.selectOption(own === "0" ? "1" : "0");
+    await expect(page.getByRole("button", { name: "Buy shares", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: `Back @${handle}`, exact: true }).click();
+    await expect(side).toHaveValue(own);
+    const amount = page.getByLabel("Credit budget", { exact: true });
+    await amount.fill("4.25");
+    await page.getByRole("button", { name: "Buy shares", exact: true }).click();
+    await expect(page.getByText("Trade filled", { exact: true })).toBeVisible();
+    await expect(amount).toHaveValue("");
+    await page.getByRole("button", { name: "Sell", exact: true }).click();
+    await page.getByRole("button", { name: "Max", exact: true }).click();
+    await page.getByRole("button", { name: "Sell shares", exact: true }).click();
+    await expect(page.getByText(/Sold .* shares for/)).toBeVisible();
+    const fills = await db.select().from(trades).where(eq(trades.marketId, path.slice(3)));
+    expect(fills).toHaveLength(2);
+    const buy = fills.find((fill) => fill.side === "buy")!;
+    expect(buy.credits).toBeLessThanOrEqual(4.25);
+    expect(fills.find((fill) => fill.side === "sell")?.shares).toBe(buy.shares);
+    await create();
+    await expect(page.getByRole("link", { name: "View existing market" })).toHaveAttribute("href", path);
+  } finally {
+    // Deleting this test's owner cascades to its own team, market, memberships and trades.
+    await db.delete(builders).where(and(eq(builders.id, id), eq(builders.githubId, `test:${id}`)));
+  }
 });

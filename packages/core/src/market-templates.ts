@@ -79,11 +79,25 @@ export type TemplateBuilder = z.infer<typeof TemplateBuilderSchema>;
 
 const ModelNameSchema = z.string().min(1).max(128);
 
-const base = { scope: TemplateScopeSchema, period: MarketPeriodSchema };
+// An absent version is the original contract, including Reported usage.
+// Persist the version so a rules change never reprices an open bet.
+const base = {
+  scope: TemplateScopeSchema,
+  period: MarketPeriodSchema,
+  rulesVersion: z.literal(2).optional(),
+};
 
 export const TopBurnerParamsSchema = z
-  .object({ template: z.literal("top_burner"), ...base })
-  .strict();
+  .object({
+    template: z.literal("top_burner"),
+    ...base,
+    roster: z.array(z.uuid()).min(2).refine((ids) => new Set(ids).size === ids.length).optional(),
+  })
+  .strict()
+  .refine(
+    (params) => (params.rulesVersion === 2) === (params.roster !== undefined),
+    "only a version 2 top burner has a frozen roster",
+  );
 
 export const ThresholdParamsSchema = z
   .object({
@@ -110,13 +124,19 @@ export const ModelRaceParamsSchema = z
   .object({
     template: z.literal("model_race"),
     ...base,
+    /** A later profile edit cannot move a builder's Usage across country races. */
+    roster: z.array(z.uuid()).min(1).refine((ids) => new Set(ids).size === ids.length).optional(),
     models: z
       .array(ModelNameSchema)
       .min(2)
       .max(MODEL_RACE_MODELS)
       .refine((models) => new Set(models).size === models.length, "two outcomes name one model"),
   })
-  .strict();
+  .strict()
+  .refine(
+    (params) => (params.rulesVersion === 2 && params.scope.kind === "country") === (params.roster !== undefined),
+    "only a version 2 country race has a frozen builder roster",
+  );
 
 export const MarketTemplateParamsSchema = z.discriminatedUnion("template", [
   TopBurnerParamsSchema,
@@ -178,7 +198,7 @@ export interface MemberSnapshot {
   handle: string;
 }
 
-/** The label every Top Burner ends on, so a late joiner is still covered. */
+/** The pooled outcomes for runners without their own row. */
 export const SOMEONE_ELSE_LABEL = "someone else";
 export const ANOTHER_MODEL_LABEL = "another model";
 
@@ -244,12 +264,22 @@ function distinctMembers(members: readonly MemberSnapshot[]): MemberSnapshot[] {
 }
 
 /**
- * The Outcomes of a Top Burner: the members named, then "someone else" for
- * everyone who is not. The escape hatch is unconditional, so a Community that
- * gains a member mid-week still has a row that can win.
+ * A frozen roster only needs a pooled row when it exceeds the outcome limit.
+ * The original contract always included it, even for a two-person Community.
  */
-export function buildTopBurnerOutcomes(members: readonly MemberSnapshot[]): TemplateOutcome[] {
-  const named = distinctMembers(members).slice(0, MAX_TEMPLATE_OUTCOMES - 1);
+export function buildTopBurnerOutcomes(
+  members: readonly MemberSnapshot[],
+  roster?: readonly string[],
+): TemplateOutcome[] {
+  const runners = distinctMembers(members);
+  if (
+    roster &&
+    (roster.length < 2 || roster.length !== runners.length || roster.some((id, i) => id !== runners[i].builderId))
+  ) {
+    throw new RangeError("the top burner roster must match its runners");
+  }
+  const pooled = !roster || runners.length > MAX_TEMPLATE_OUTCOMES;
+  const named = pooled ? runners.slice(0, MAX_TEMPLATE_OUTCOMES - 1) : runners;
   if (named.length === 0) throw new RangeError("a top burner needs at least one member");
 
   const rows: TemplateOutcome[] = named.map((member, sort) => ({
@@ -257,11 +287,13 @@ export function buildTopBurnerOutcomes(members: readonly MemberSnapshot[]): Temp
     ref: { kind: "builder", builderId: member.builderId },
     sort,
   }));
-  rows.push({
-    label: SOMEONE_ELSE_LABEL,
-    ref: { kind: "builder_other", excludes: named.map((member) => member.builderId) },
-    sort: rows.length,
-  });
+  if (pooled) {
+    rows.push({
+      label: SOMEONE_ELSE_LABEL,
+      ref: { kind: "builder_other", excludes: named.map((member) => member.builderId) },
+      sort: rows.length,
+    });
+  }
   return rows;
 }
 
@@ -308,7 +340,7 @@ export function buildTemplateOutcomes(
 ): TemplateOutcome[] {
   switch (params.template) {
     case "top_burner":
-      return buildTopBurnerOutcomes(members);
+      return buildTopBurnerOutcomes(members, params.roster);
     case "threshold":
       return buildThresholdOutcomes(params);
     case "head_to_head":
@@ -343,9 +375,31 @@ export function marketTemplateQuestion(params: MarketTemplateParams): string {
   thing in the same words even after the wording changes.
 */
 export function marketTemplateRulesText(params: MarketTemplateParams): string {
-  const days = `Usage from ${formatDay(params.period.start)} to ${formatDay(params.period.end)} UTC decides it.`;
   const pays = "A winning share pays 1 credit.";
 
+  if (params.rulesVersion === 2) {
+    const when = `Only verified usage counts (${formatPeriodShort(params.period)} UTC). A void refunds open shares at cost.`;
+    switch (params.template) {
+      case "top_burner": {
+        const pool = (params.roster?.length ?? 0) > MAX_TEMPLATE_OUTCOMES
+          ? " Someone else covers the remaining original members."
+          : "";
+        return `Highest usage cost among the original members wins.${pool} Racers can only back their own outcome. More tokens break a cost tie. A tie on both or fewer than two builders with positive cost voids the market. ${when} ${pays}`;
+      }
+      case "threshold":
+        return `Trading closes before the week begins. ${handleLabel(params.threshold.handle)} must reach ${formatUsd(params.threshold.costUsd)} in usage cost and cannot buy either side. A zero or missing cost voids the market. ${when} ${pays}`;
+      case "head_to_head":
+        return `Higher usage cost wins. Racers can only back themselves. A tie or a missing or zero cost for either builder voids the market. ${when} ${pays}`;
+      case "model_race": {
+        const field = params.scope.kind === "country"
+          ? ` Only builders in ${params.scope.countryName} when the market opened count.`
+          : "";
+        return `The model with the most tokens ${scopePhrase(params.scope)} wins.${field} Another model covers any unnamed winner. Ties favor the model listed first at opening, with unnamed models last. The market is void if fewer than two models record tokens. ${when} ${pays}`;
+      }
+    }
+  }
+
+  const days = `Usage from ${formatDay(params.period.start)} to ${formatDay(params.period.end)} UTC decides it.`;
   switch (params.template) {
     case "top_burner":
       return `The member ${scopePhrase(params.scope)} with the highest usage cost over the period wins. Someone else wins if the top burner is not one of the named members, which covers anyone who joins late. ${days} ${pays}`;

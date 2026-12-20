@@ -9,17 +9,38 @@
 */
 import {
   DEFAULT_SLIPPAGE_TOLERANCE,
+  MAX_TEMPLATE_OUTCOMES,
   lmsrAdverseMove,
   lmsrQuote,
+  parseTemplateParams,
   roundCredits,
   type LmsrQuote,
   type TradeSide,
 } from "@tokenburnmarket/core";
-import type { MarketStatus } from "./markets";
+import { normalizeShareAmount, type MarketStatus } from "./markets";
+
+/** v2 freezes outcome order at opening. Participants cannot profit by backing a rival. */
+export function participantLimit(params: unknown, builderId: string): "threshold" | { onlyOutcome: number } | null {
+  const market = parseTemplateParams(params);
+  if (market?.rulesVersion !== 2) return null;
+  const isViewer = (id: string) => id.toLowerCase() === builderId.toLowerCase();
+  if (market.template === "threshold") return isViewer(market.threshold.builderId) ? "threshold" : null;
+  if (market.template === "head_to_head") {
+    const index = market.pair.findIndex((builder) => isViewer(builder.builderId));
+    return index < 0 ? null : { onlyOutcome: index };
+  }
+  if (market.template === "top_burner" && market.roster) {
+    const index = market.roster.findIndex(isViewer);
+    // In a large field, the final outcome represents all remaining builders.
+    if (index >= 0) return { onlyOutcome: Math.min(index, MAX_TEMPLATE_OUTCOMES - 1) };
+  }
+  return null;
+}
 
 /** The Market as the AMM sees it. Outcome order is the `sort` order, everywhere. */
 export interface TradeBook {
   status: MarketStatus;
+  opensAt: Date;
   closesAt: Date;
   b: number;
   outcomeIds: readonly string[];
@@ -40,6 +61,8 @@ export interface TradeRequest {
   outcomeId: string;
   side: TradeSide;
   shares: number;
+  /** A buy budget is a hard ceiling, independent of price tolerance. */
+  maxCredits?: number;
   /**
    * The average price the trader was shown before they submitted. Zero means no
    * preview, which skips the slippage check: nothing was promised.
@@ -53,9 +76,12 @@ export type TradeRejectionCode =
   | "unknown_market"
   | "market_closed"
   | "unknown_outcome"
+  | "invalid_amount"
   | "insufficient_balance"
   | "insufficient_shares"
   | "price_moved"
+  | "own_threshold"
+  | "against_self"
   | "not_a_member";
 
 export interface TradeRejection {
@@ -103,15 +129,20 @@ export function planTrade(
   now: Date = new Date(),
   tolerance: number = DEFAULT_SLIPPAGE_TOLERANCE,
 ): TradePlan | TradeRejection {
-  if (book.status !== "open" || book.closesAt.getTime() <= now.getTime()) return closed;
+  if (book.status !== "open" || now < book.opensAt || now >= book.closesAt) return closed;
 
   const outcomeIndex = book.outcomeIds.indexOf(request.outcomeId);
   if (outcomeIndex < 0) {
     return { ok: false, code: "unknown_outcome", message: "That outcome is not in this market." };
   }
 
-  const shares = roundShares(request.shares);
-  if (request.side === "sell" && shares > trader.positionShares + 1e-9) {
+  const amount = normalizeShareAmount(request.shares);
+  if (!amount.ok) return { ok: false, code: "invalid_amount", message: amount.error };
+  const shares = amount.value;
+  if (
+    request.side === "sell" &&
+    (shares > trader.positionShares || shares > book.sharesOutstanding[outcomeIndex])
+  ) {
     return {
       ok: false,
       code: "insufficient_shares",
@@ -119,14 +150,28 @@ export function planTrade(
     };
   }
 
-  const quote = lmsrQuote(
-    book.sharesOutstanding,
-    book.b,
-    outcomeIndex,
-    request.side,
-    // A sell of the whole position must not be blocked by a rounding hair.
-    request.side === "sell" ? Math.min(shares, book.sharesOutstanding[outcomeIndex]) : shares,
-  );
+  const quote = lmsrQuote(book.sharesOutstanding, book.b, outcomeIndex, request.side, shares);
+  if (request.side === "sell" && quote.credits <= 0) {
+    return {
+      ok: false,
+      code: "invalid_amount",
+      message: "This sale would return zero credits. Sell more shares or wait for the price to rise.",
+    };
+  }
+
+  if (request.side === "buy" && request.maxCredits !== undefined) {
+    if (!Number.isFinite(request.maxCredits) || request.maxCredits <= 0) {
+      return { ok: false, code: "invalid_amount", message: "Enter a positive credit budget." };
+    }
+    if (quote.credits > request.maxCredits) {
+      return {
+        ok: false,
+        code: "price_moved",
+        message: "The price moved above your credit budget. Review the new cost before buying.",
+        quote,
+      };
+    }
+  }
 
   if (request.side === "buy" && quote.credits > trader.balance) {
     return {

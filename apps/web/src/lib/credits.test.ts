@@ -4,7 +4,7 @@
 */
 import { describe, expect, it } from "vitest";
 import { marketRef } from "./resolution";
-import { creditEntryDay, creditEntryMarketId } from "./credits";
+import { creditEntryDay, creditEntryMarketId, formatCredits, formatDelta } from "./credits";
 
 const MARKET = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 
@@ -25,4 +25,10 @@ describe("creditEntryMarketId", () => {
     expect(creditEntryDay("mint", "2026-08-17:1")).toBe("2026-08-17");
     expect(creditEntryDay("payout", marketRef(MARKET))).toBeNull();
   });
+});
+
+it("keeps sub-cent settlements visible on the ledger", () => {
+  expect(formatCredits(0.0001)).toBe("0.0001");
+  expect(formatDelta(-0.0032)).toBe("-0.0032");
+  expect(formatDelta(12.3456)).toBe("+12.35");
 });

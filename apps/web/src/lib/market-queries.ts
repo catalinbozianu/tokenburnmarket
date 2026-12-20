@@ -6,6 +6,7 @@
   Prices are never stored. They are `lmsrPrices` over the shares outstanding, so
   a list and a Market page always agree, and there is no cache to go stale.
 */
+import { competitiveUsage } from "./competitive-usage";
 import { SYNC_SLOT_HOURS, lmsrPrices, type MemberSnapshot } from "@tokenburnmarket/core";
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
@@ -41,6 +42,10 @@ export interface MarketSummary {
   scope: MarketScope;
   status: MarketStatus;
   closesAt: Date;
+  opensAt: Date;
+  resolvesAt: Date;
+  traders: number;
+  creditsInPlay: number;
   /** The LMSR liquidity parameter, fixed at creation. Prices cannot be read without it. */
   b: number;
   communitySlug: string | null;
@@ -96,6 +101,11 @@ const marketColumns = {
   scope: markets.scope,
   status: markets.status,
   closesAt: markets.closesAt,
+  opensAt: markets.opensAt,
+  resolvesAt: markets.resolvesAt,
+  // Qualify the outer id in projections so the inner table cannot shadow it.
+  traders: sql<number>`(select count(distinct t.builder_id) from trades t where t.market_id = markets.id)::int`,
+  creditsInPlay: sql<number>`(select coalesce(sum(p.cost_basis), 0) from positions p where p.market_id = markets.id)::double precision`,
   b: markets.b,
   country: markets.country,
   communitySlug: communities.slug,
@@ -118,8 +128,9 @@ async function summarize(rows: MarketRow[]): Promise<MarketSummary[]> {
   which is enough to understand what the page is for.
 */
 /** Global Markets, the viewer's country's, and their Communities': what /markets lists. */
-function visibleTo(viewerId: string | null, country: string | null) {
+function visibleTo(viewerId: string | null, country: string | null, includePublic = false) {
   const visible = [eq(markets.scope, "global")];
+  if (includePublic) visible.push(eq(communities.visibility, "public"));
   if (country) visible.push(and(eq(markets.scope, "country"), eq(markets.country, country))!);
   if (viewerId) {
     visible.push(
@@ -145,10 +156,25 @@ export async function openMarketsFor(
     .from(markets)
     .leftJoin(communities, eq(communities.id, markets.communityId))
     .where(
-      and(eq(markets.status, "open"), gt(markets.closesAt, sql`now()`), visibleTo(viewerId, country)),
+      and(eq(markets.status, "open"), lte(markets.opensAt, sql`now()`), gt(markets.closesAt, sql`now()`), visibleTo(viewerId, country)),
     )
     .orderBy(asc(markets.closesAt));
 
+  return summarize(rows);
+}
+
+/** Visitors can read public community markets. Only members can buy in them. */
+export async function marketDirectory(viewerId: string | null, country: string | null) {
+  const rows = await db
+    .select(marketColumns)
+    .from(markets)
+    .leftJoin(communities, eq(communities.id, markets.communityId))
+    .where(and(
+      visibleTo(viewerId, country, true),
+      inArray(markets.status, ["open", "closed"]),
+      lte(markets.opensAt, sql`now()`),
+    ))
+    .orderBy(asc(markets.closesAt), asc(markets.id));
   return summarize(rows);
 }
 
@@ -205,8 +231,7 @@ export async function recentlySettledFor(
     .where(
       and(
         inArray(markets.status, ["resolved", "voided"]),
-        sql`exists (select 1 from trades t where t.market_id = markets.id)`,
-        visibleTo(viewerId, country),
+        visibleTo(viewerId, country, true),
       ),
     )
     .orderBy(desc(markets.resolvesAt))
@@ -227,18 +252,18 @@ export async function openMarketsForCommunity(communityId: string): Promise<Mark
     .select(marketColumns)
     .from(markets)
     .leftJoin(communities, eq(communities.id, markets.communityId))
-    .where(and(eq(markets.communityId, communityId), eq(markets.status, "open"), gt(markets.closesAt, sql`now()`)))
+    .where(and(eq(markets.communityId, communityId), eq(markets.status, "open"), lte(markets.opensAt, sql`now()`), gt(markets.closesAt, sql`now()`)))
     .orderBy(asc(markets.closesAt));
 
   return summarize(rows);
 }
 
 export interface MarketDetail extends MarketSummary {
+  tape: TradeRow[];
+  unlisted: boolean;
   communityId: string | null;
   type: string;
   params: MarketParams;
-  opensAt: Date;
-  resolvesAt: Date;
   winningOutcomeId: string | null;
   /** Set while settling waits on a quarantine review, cleared once it settles. */
   holdUntil: Date | null;
@@ -246,35 +271,42 @@ export interface MarketDetail extends MarketSummary {
   resolutionNote: string | null;
 }
 
-export async function marketById(id: string): Promise<MarketDetail | null> {
-  const [row] = await db
+/**
+ * Read the current book and its fills in one Postgres snapshot. A fill
+ * between two reads would otherwise be undone from the wrong book.
+ */
+export async function marketById(id: string, historyLimit = 0): Promise<MarketDetail | null> {
+  const [record] = await db
     .select({
       ...marketColumns,
       communityId: markets.communityId,
       type: markets.type,
       params: markets.params,
-      opensAt: markets.opensAt,
-      resolvesAt: markets.resolvesAt,
       winningOutcomeId: markets.winningOutcomeId,
       holdUntil: markets.holdUntil,
       resolutionNote: markets.resolutionNote,
+      unlisted: sql<boolean>`coalesce(communities.visibility = 'unlisted', false)`,
+      book: sql<Omit<OutcomePrice, "price">[]>`(
+        select coalesce(jsonb_agg(jsonb_build_object(
+          'id', o.id, 'label', o.label, 'sharesOutstanding', o.shares_outstanding
+        ) order by o.sort), '[]'::jsonb) from outcomes o where o.market_id = markets.id
+      )`,
+      tape: sql<TradeRow[]>`(
+        select coalesce(jsonb_agg(f order by f."createdAt" desc, f.id desc), '[]'::jsonb) from (
+          select t.id, b.handle, t.outcome_id as "outcomeId", t.side, t.shares, t.credits,
+            t.price_after as "priceAfter", t.created_at as "createdAt"
+          from trades t join builders b on b.id = t.builder_id
+          where t.market_id = markets.id order by t.created_at desc, t.id desc
+          limit ${historyLimit}
+        ) f
+      )`,
     })
     .from(markets)
     .leftJoin(communities, eq(communities.id, markets.communityId))
     .where(eq(markets.id, id))
     .limit(1);
-  if (!row) return null;
-
-  const book = await db
-    .select({
-      id: outcomes.id,
-      label: outcomes.label,
-      sharesOutstanding: outcomes.sharesOutstanding,
-    })
-    .from(outcomes)
-    .where(eq(outcomes.marketId, id))
-    .orderBy(asc(outcomes.sort));
-
+  if (!record) return null;
+  const { book, ...row } = record;
   return { ...row, outcomes: priceBook(book, row.b) };
 }
 
@@ -418,51 +450,11 @@ export interface TradeRow {
   shares: number;
   credits: number;
   priceAfter: number;
-  createdAt: Date;
+  createdAt: string;
 }
 
-/** How many fills the Market page shows. Enough to read the tape, not a ledger. */
 export const TRADE_PAGE_SIZE = 25;
-
-export async function recentTrades(marketId: string, limit = TRADE_PAGE_SIZE): Promise<TradeRow[]> {
-  return db
-    .select({
-      id: trades.id,
-      handle: builders.handle,
-      outcomeId: trades.outcomeId,
-      side: trades.side,
-      shares: trades.shares,
-      credits: trades.credits,
-      priceAfter: trades.priceAfter,
-      createdAt: trades.createdAt,
-    })
-    .from(trades)
-    .innerJoin(builders, eq(builders.id, trades.builderId))
-    .where(eq(trades.marketId, marketId))
-    .orderBy(desc(trades.createdAt), desc(trades.id))
-    .limit(limit);
-}
-
-export interface PricePoint {
-  at: Date;
-  outcomeId: string;
-  price: number;
-}
-
-/*
-  The price chart's data: every fill in order, each carrying the price it left
-  behind. The Market's own history, so there is no separate time series to keep
-  in step with it.
-*/
-export async function priceHistory(marketId: string, limit = 400): Promise<PricePoint[]> {
-  const rows = await db
-    .select({ at: trades.createdAt, outcomeId: trades.outcomeId, price: trades.priceAfter })
-    .from(trades)
-    .where(eq(trades.marketId, marketId))
-    .orderBy(desc(trades.createdAt))
-    .limit(limit);
-  return rows.reverse();
-}
+export const PRICE_HISTORY_LIMIT = 400;
 
 /** The Communities a Builder may open a Market in: the ones they are in. */
 export async function communitiesForBuilder(builderId: string) {
@@ -510,73 +502,41 @@ export async function medianBalance(
   return Number(row?.median ?? 0);
 }
 
-export async function builderCount(): Promise<number> {
-  const [row] = await db.select({ builders: sql<number>`count(*)::int` }).from(builders);
+export async function builderCount(country?: string | null): Promise<number> {
+  const [row] = await db
+    .select({ builders: sql<number>`count(*)::int` })
+    .from(builders)
+    .where(country ? eq(builders.country, country) : undefined);
   return row?.builders ?? 0;
 }
 
-export interface FeaturedMarket extends MarketSummary {
-  /** Fills so far, which is the only honest measure of "most active" we have. */
-  trades: number;
-  /** Credits currently staked on this Market, at what people paid. */
-  creditsInPlay: number;
+/** Private scoring input. Stable order lets creation detect changes since the preview. */
+export async function countryMarketRoster(country: string, reader: Pick<typeof db, "select"> = db): Promise<string[]> {
+  const rows = await reader.select({ id: builders.id }).from(builders)
+    .where(eq(builders.country, country)).orderBy(asc(builders.id));
+  return rows.map(({ id }) => id);
 }
 
-/*
-  The one open Market the landing page shows: the busiest thing a stranger is
-  allowed to see, which means global or a public Community. Unlisted Communities
-  are reachable only by URL (CONTEXT.md), so their Markets never surface here.
-
-  Busiest is fills, then the soonest close, so a tie goes to the Market that is
-  about to matter. Null when nothing is open, and the caller shows the example.
-*/
-export async function featuredOpenMarket(now = new Date()): Promise<FeaturedMarket | null> {
-  const fills = sql<number>`(select count(*) from ${trades} where ${trades.marketId} = ${markets.id})`;
-
+/** Prefer participation over fill count, so repeated trades by one builder cannot rank a market. */
+export async function featuredOpenMarket(now = new Date()): Promise<MarketSummary | null> {
   const [row] = await db
-    .select({
-      ...marketColumns,
-      trades: sql<number>`${fills}::int`,
-      creditsInPlay: sql<number>`(
-        select coalesce(sum(${positions.costBasis}), 0)
-        from ${positions} where ${positions.marketId} = ${markets.id}
-      )::double precision`,
-    })
+    .select(marketColumns)
     .from(markets)
     .leftJoin(communities, eq(communities.id, markets.communityId))
-    .where(
-      and(
-        eq(markets.status, "open"),
-        gt(markets.closesAt, now),
-        or(eq(markets.scope, "global"), eq(communities.visibility, "public")),
-      ),
-    )
-    .orderBy(desc(fills), asc(markets.closesAt))
+    .where(and(
+      eq(markets.status, "open"),
+      lte(markets.opensAt, now),
+      gt(markets.closesAt, now),
+      or(eq(markets.scope, "global"), eq(communities.visibility, "public")),
+    ))
+    .orderBy(desc(marketColumns.traders), asc(markets.closesAt), asc(markets.id))
     .limit(1);
-  if (!row) return null;
-
-  const book = await db
-    .select({
-      id: outcomes.id,
-      label: outcomes.label,
-      sharesOutstanding: outcomes.sharesOutstanding,
-    })
-    .from(outcomes)
-    .where(eq(outcomes.marketId, row.id))
-    .orderBy(asc(outcomes.sort));
-
-  return {
-    ...row,
-    trades: Number(row.trades),
-    creditsInPlay: Number(row.creditsInPlay),
-    outcomes: priceBook(book, row.b),
-  };
+  return row ? (await summarize([row]))[0] : null;
 }
 
-/** The four numbers under the landing hero. None of them depend on the viewer. */
+/** Public homepage stats. The weekly token total comes from the world board. */
 export interface SiteStats {
   buildersConnected: number;
-  weekCostUsd: number;
   openMarkets: number;
   creditsInPlay: number;
 }
@@ -587,27 +547,15 @@ export interface SiteStats {
 */
 export const cachedSiteStats = unstable_cache(
   async (): Promise<SiteStats> => {
-    const week = periodRange("week", new Date());
-
-    const [[connected], [burn], [open], [staked]] = await Promise.all([
+    const [[connected], [open], [staked]] = await Promise.all([
       db
         .select({ n: sql<number>`count(distinct ${devices.builderId})::int` })
         .from(devices)
         .where(isNull(devices.revokedAt)),
       db
-        .select({ cost: sql<number>`coalesce(sum(${builderDays.costUsd}), 0)::double precision` })
-        .from(builderDays)
-        .where(
-          and(
-            sql`${builderDays.trustLevelMin} <> 'quarantined'`,
-            gte(builderDays.day, week.start!),
-            lte(builderDays.day, week.end),
-          ),
-        ),
-      db
         .select({ n: sql<number>`count(*)::int` })
         .from(markets)
-        .where(and(eq(markets.status, "open"), gt(markets.closesAt, sql`now()`))),
+        .where(and(eq(markets.status, "open"), lte(markets.opensAt, sql`now()`), gt(markets.closesAt, sql`now()`))),
       db
         .select({ credits: sql<number>`coalesce(sum(${positions.costBasis}), 0)::double precision` })
         .from(positions)
@@ -617,7 +565,6 @@ export const cachedSiteStats = unstable_cache(
 
     return {
       buildersConnected: Number(connected?.n ?? 0),
-      weekCostUsd: Number(burn?.cost ?? 0),
       openMarkets: Number(open?.n ?? 0),
       creditsInPlay: Number(staked?.credits ?? 0),
     };
@@ -692,36 +639,23 @@ export function modelRankingSince(now: Date): string {
 
 /*
   The models a Model Race runs on: the most burnt over the last seven UTC days, in
-  scope. Quarantined Usage is left out here as it is everywhere else, so a fake
-  day cannot put a model on the board. Empty until anyone has synced.
+  scope. Only models eligible for settlement can occupy a named slot.
 */
 export async function modelsInPlay(
   limit: number,
   country: string | null = null,
   now: Date = new Date(),
 ): Promise<string[]> {
-  const tokens = sql<number>`coalesce(sum(
-    ${usageDays.inputTokens} + ${usageDays.cachedInputTokens} + ${usageDays.cacheWriteTokens}
-    + ${usageDays.outputTokens} + ${usageDays.reasoningTokens}
-  ), 0)`;
-
-  const rows = await db
-    .select({ model: usageDays.model, tokens })
-    .from(usageDays)
-    .innerJoin(builders, eq(builders.id, usageDays.builderId))
-    .where(
-      and(
-        gte(usageDays.day, modelRankingSince(now)),
-        isNull(usageDays.duplicateOfDeviceId),
-        sql`${usageDays.trustLevel} <> 'quarantined'`,
-        country ? eq(builders.country, country) : undefined,
-      ),
-    )
-    .groupBy(usageDays.model)
-    .orderBy(desc(tokens))
-    .limit(limit);
-
-  return rows.map((row) => row.model);
+  const rows = await db.execute<{ model: string }>(sql`
+    with counted as (${competitiveUsage(modelRankingSince(now), now.toISOString().slice(0, 10))})
+    select c.model
+    from counted c join builders b on b.id = c.builder_id
+    ${country ? sql`where b.country = ${country}` : sql``}
+    group by c.model
+    order by sum(c.tokens) desc, c.model
+    limit ${limit}
+  `);
+  return rows.rows.map((row) => row.model);
 }
 
 /** A Community as the template forms and the weekly job both need it. */
@@ -759,7 +693,9 @@ export async function communitiesForMarkets(
           and ${memberships.builderId} = ${options.builderId}
       )`
     : undefined;
-  const burn = sql`coalesce(sum(${builderDays.costUsd}), 0)`;
+  const burn = sql`coalesce(sum(${builderDays.verifiedCostUsd}) filter (
+    where ${builderDays.trustLevelMin} <> 'quarantined'
+  ), 0)`;
 
   const rows = await db
     .select({

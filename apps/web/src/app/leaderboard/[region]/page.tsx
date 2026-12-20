@@ -20,7 +20,7 @@ export async function generateMetadata({
 
   const { period } = parseBoardQuery(await searchParams);
   const title = boardTitle(region.name, period);
-  const description = `Who is burning the most on AI coding agents in ${region.name}.`;
+  const description = `Who burns the most tokens with AI coding agents in ${region.name}?`;
   // Every Season of a board is the same board, so the plain path is the one canonical URL.
   const path = `/leaderboard/${region.slug}`;
 

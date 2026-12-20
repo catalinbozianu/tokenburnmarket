@@ -11,6 +11,8 @@
 import { parseTemplateParams, type ResolutionSnapshot } from "@tokenburnmarket/core";
 import { and, asc, eq, gte, inArray, isNull, lte, lt, or, sql } from "drizzle-orm";
 import { db, dbTx } from "@/db";
+import { balanceFromLedger, lockBuilderBalances } from "./builder-balances";
+import { competitiveUsage, pendingUsageReviews } from "./competitive-usage";
 import {
   builderDays,
   builders,
@@ -31,13 +33,6 @@ import {
   type SettlementPosition,
   type SettlementResult,
 } from "./resolution";
-
-/** `builders.credit_balance` as the ledger says it should be, never incremented blindly. */
-const balanceFromLedger = sql`coalesce((
-  select sum(${creditLedger.delta})
-  from ${creditLedger}
-  where ${creditLedger.builderId} = ${builders.id}
-), 0)`;
 
 /*
   Quarantined Usage is excluded from the totals and remembered as a flag, so the
@@ -69,16 +64,53 @@ function scopeCondition(scope: TemplateParams["scope"]) {
 }
 
 /**
- * Which Builders the snapshot has to carry. Threshold and Head-to-Head name
- * theirs, so the snapshot is exactly those two rows and a quarantine elsewhere
- * in the Community never holds them up.
+ * A named field stays fixed through joins, removals and handle changes.
  */
 function namedBuilders(params: TemplateParams): string[] | null {
   if (params.template === "threshold") return [params.threshold.builderId];
   if (params.template === "head_to_head") return params.pair.map((builder) => builder.builderId);
+  if ((params.template === "top_burner" || params.template === "model_race") && params.roster) return params.roster;
   return null;
 }
 
+/** One snapshot for the measured totals and reviews that can delay settlement. */
+async function verifiedSnapshot(params: TemplateParams): Promise<ResolutionSnapshot> {
+  const { start, end } = params.period;
+  const named = namedBuilders(params);
+  const scope = named ? inArray(builders.id, named) : scopeCondition(params.scope);
+  const entries = sql`
+    with counted as (${competitiveUsage(start, end)}),
+      pending as (${pendingUsageReviews(start, end)}),
+      entries as (
+        select builder_id, model, cost_usd, tokens, false as pending from counted
+        union all
+        select builder_id, model, 0, 0, true from pending
+      )
+  `;
+  const from = sql`
+    from entries e join ${builders} on ${builders.id} = e.builder_id
+    where ${scope ?? sql`true`}
+  `;
+  if (params.template === "model_race") {
+    const models = await db.execute<ResolutionSnapshot["models"][number] & Record<string, unknown>>(sql`
+      ${entries}
+      select e.model, sum(e.tokens)::double precision as "totalTokens", bool_or(e.pending) as quarantined
+      ${from} group by e.model
+    `);
+    return { builders: [], models: models.rows };
+  }
+
+  const runners = await db.execute<ResolutionSnapshot["builders"][number] & Record<string, unknown>>(sql`
+    ${entries}
+    select ${builders.id} as "builderId", ${builders.handle},
+      sum(e.cost_usd)::double precision as "costUsd", sum(e.tokens)::double precision as "totalTokens",
+      bool_or(e.pending) as quarantined
+    ${from} group by ${builders.id}
+  `);
+  return { builders: runners.rows, models: [] };
+}
+
+// Markets opened under the original rules include Reported usage and late joiners.
 async function builderSnapshot(params: TemplateParams): Promise<ResolutionSnapshot["builders"]> {
   const named = namedBuilders(params);
   const rows = await db
@@ -148,6 +180,8 @@ async function writeCredits(
 ): Promise<SettlementResult> {
   if (writes.length === 0) return { builders: 0, credits: 0 };
 
+  const builderIds = writes.map((write) => write.builderId);
+  await lockBuilderBalances(tx, builderIds);
   const inserted = await tx
     .insert(creditLedger)
     .values(
@@ -170,12 +204,7 @@ async function writeCredits(
   await tx
     .update(builders)
     .set({ creditBalance: balanceFromLedger })
-    .where(
-      inArray(
-        builders.id,
-        writes.map((write) => write.builderId),
-      ),
-    );
+    .where(inArray(builders.id, builderIds));
 
   return {
     builders: inserted.length,
@@ -251,6 +280,7 @@ export const drizzleResolutionStore: ResolutionStore = {
     const params = parseTemplateParams(market.params);
     // Only a template can be read from Usage; the caller voids the rest on the same test.
     if (!params) return { builders: [], models: [] };
+    if (params.rulesVersion === 2) return verifiedSnapshot(params);
 
     const [buildersInScope, models] = await Promise.all([
       builderSnapshot(params),

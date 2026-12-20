@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { db } from "@/db";
@@ -87,6 +87,7 @@ export async function createCommunity(
     throw error;
   }
 
+  updateTag("leaderboard");
   revalidatePath("/communities");
   redirect(`/c/${slug.value}`);
 }

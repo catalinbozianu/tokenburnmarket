@@ -1,123 +1,65 @@
-/*
-  Price history, drawn server side as one SVG. No client JavaScript and no chart
-  library: a few hundred points do not need one.
+"use client";
 
-  Every fill carries the price it left behind, so a Market's own trade tape is
-  its chart. Between two fills of an outcome the price did not move, which is
-  why the lines are stepped: a slope there would be a claim nobody made.
-
-  One yellow per view means the chart cannot spend it. Prices are cyan, the
-  colour reserved for anything forward looking, and each line is labelled at its
-  right edge so the reader never has to match a colour to a legend.
-*/
+import { useChartCursor } from "@/components/ui/use-chart-cursor";
+import { Glyph } from "@/components/ui/glyph";
 import { formatPriceCents } from "@/lib/markets";
-import type { OutcomePrice, PricePoint } from "@/lib/market-queries";
+import type { OutcomePrice } from "@/lib/market-queries";
+import type { PriceSample } from "@/lib/price-history";
 
-const WIDTH = 640;
-const HEIGHT = 180;
-const RIGHT_GUTTER = 96;
-const PLOT = WIDTH - RIGHT_GUTTER;
+const time = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
 
-/** Opacity per line, so several outcomes stay distinguishable inside one hue. */
-const SHADES = [1, 0.68, 0.46, 0.32, 0.24, 0.2, 0.17, 0.15];
-
-export function PriceChart({
-  history,
-  outcomes,
-}: {
-  history: readonly PricePoint[];
-  outcomes: readonly OutcomePrice[];
+export function PriceChart({ outcomes, samples, selected, hasTrades }: {
+  outcomes: OutcomePrice[]; samples: PriceSample[]; selected: number; hasTrades: boolean;
 }) {
-  if (history.length < 2) {
+  const { index: active, controls } = useChartCursor(samples.length);
+  const last = samples.length - 1;
+  if (last < 1) {
     return (
-      <p className="text-[0.9rem] text-subtle">
-        The chart starts once this market has been traded a couple of times.
-      </p>
+      <div className="flex items-start gap-3 border-b border-border p-5 text-sm text-muted sm:p-6">
+        <Glyph name="chart" className="shrink-0 text-primary" />
+        {hasTrades ? "The latest odds are available. Earlier prices could not be reconciled." : "Opening odds. The first trade will start the price chart."}
+      </div>
     );
   }
-
-  const start = history[0].at.getTime();
-  const span = Math.max(1, history[history.length - 1].at.getTime() - start);
-  const x = (at: Date) => ((at.getTime() - start) / span) * PLOT;
-  const y = (price: number) => HEIGHT - 8 - price * (HEIGHT - 24);
-
-  const lines = outcomes.map((outcome, index) => {
-    /*
-      An outcome's price also moves when a different outcome is traded, but the
-      tape only records the traded one. Reading just this outcome's fills tracks
-      where it was quoted last, which is the honest line to draw from a tape.
-    */
-    const points = history.filter((point) => point.outcomeId === outcome.id);
-    const segments: string[] = [];
-    let previous: PricePoint | null = null;
-    for (const point of points) {
-      if (previous === null) segments.push(`M ${x(point.at).toFixed(2)} ${y(point.price).toFixed(2)}`);
-      else {
-        segments.push(`L ${x(point.at).toFixed(2)} ${y(previous.price).toFixed(2)}`);
-        segments.push(`L ${x(point.at).toFixed(2)} ${y(point.price).toFixed(2)}`);
-      }
-      previous = point;
-    }
-    // Carry the last quote to the right edge: it is still the price right now.
-    if (previous) segments.push(`L ${PLOT.toFixed(2)} ${y(previous.price).toFixed(2)}`);
-
-    return {
-      outcome,
-      path: segments.join(" "),
-      last: previous?.price ?? outcome.price,
-      shade: SHADES[index] ?? 0.15,
-    };
-  });
-
-  const traded = lines.filter((line) => line.path !== "");
-
+  const price = (i: number) => samples[i].prices[selected];
+  const delta = (price(active) - price(0)) * 100;
+  const stamp = samples[active].at;
   return (
-    <svg
-      viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-      className="h-44 w-full"
-      role="img"
-      aria-label={`Price history. ${outcomes
-        .map((outcome) => `${outcome.label} at ${formatPriceCents(outcome.price)}`)
-        .join(", ")}.`}
-    >
-      {[0, 0.5, 1].map((level) => (
-        <line
-          key={level}
-          x1="0"
-          x2={PLOT}
-          y1={y(level)}
-          y2={y(level)}
-          className="stroke-border-faint"
-          strokeWidth="1"
-        />
-      ))}
-      <text x={PLOT + 6} y={y(1) + 4} className="fill-[color:var(--subtle-foreground)] text-[9px]">
-        100¢
-      </text>
-      <text x={PLOT + 6} y={y(0) + 4} className="fill-[color:var(--subtle-foreground)] text-[9px]">
-        0¢
-      </text>
-
-      {traded.map((line) => (
-        <g key={line.outcome.id}>
-          <path
-            d={line.path}
-            fill="none"
-            className="stroke-[color:var(--cyber)]"
-            strokeOpacity={line.shade}
-            strokeWidth="1.5"
-            strokeLinejoin="round"
-          />
-          <text
-            x={PLOT + 6}
-            y={Math.min(HEIGHT - 4, Math.max(10, y(line.last) + 3))}
-            className="fill-[color:var(--cyber)] text-[9px]"
-            fillOpacity={line.shade}
-          >
-            {line.outcome.label.slice(0, 12)}
-          </text>
-        </g>
-      ))}
-    </svg>
+    <div className="border-b border-border p-4 sm:p-6">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 className="flex min-w-0 items-center gap-2 text-sm font-medium">
+          <span aria-hidden className="size-2.5 shrink-0 rounded-[2px]" style={{ background: `var(--series-${selected})` }} />
+          <span className="truncate">{outcomes[selected].label}</span>
+        </h2>
+        <span className="type-data text-[.72rem] text-subtle">{stamp ? `${time.format(new Date(stamp))} UTC` : "Before first displayed trade"}</span>
+      </div>
+      <p className="mt-1 flex items-baseline gap-3">
+        <span className="text-[2.4rem] leading-tight font-semibold tracking-[-.05em]">{(price(active) * 100).toFixed(1)}%</span>
+        <span className={`type-data text-sm ${delta >= 0 ? "text-won" : "text-ember"}`}>{delta > 0 ? "+" : ""}{delta.toFixed(1)} pp</span>
+      </p>
+      <div className="relative mt-6 mr-10 mb-6 ml-1 h-40 cursor-crosshair touch-pan-y sm:h-52"
+        role="slider" aria-label="Odds by trade" aria-valuemin={0} aria-valuemax={last} aria-valuenow={active}
+        aria-valuetext={`${outcomes[selected].label}, ${formatPriceCents(price(active))}, trade ${active} of ${last}`}
+        {...controls}>
+        {[0, 25, 50, 75, 100].map((level) => (
+          <div aria-hidden key={level} className="absolute inset-x-0 border-t border-dashed border-border" style={{ top: `${100 - level}%` }}>
+            <span className="type-data absolute left-full -translate-y-1/2 pl-2.5 text-[.68rem] text-subtle">{level}%</span>
+          </div>
+        ))}
+        <svg aria-hidden className="absolute inset-0 size-full overflow-visible" viewBox={`0 0 ${last} 100`} preserveAspectRatio="none">
+          {outcomes.map((item, index) => (
+            <polyline key={item.id} stroke={`var(--series-${index})`} strokeWidth={index === selected ? 2.8 : 1.6}
+              strokeOpacity={index === selected ? 1 : .45} fill="none" strokeLinejoin="round" vectorEffect="non-scaling-stroke"
+              points={samples.map((sample, i) => `${i},${(100 * (1 - sample.prices[index])).toFixed(3)}`).join(" ")} />
+          ))}
+        </svg>
+        <div aria-hidden className="absolute inset-y-0 border-l border-subtle/60" style={{ left: `${active / last * 100}%` }}>
+          <div className="absolute size-3 -translate-1/2 rounded-[3px] border-2 border-surface" style={{ top: `${100 - price(active) * 100}%`, background: `var(--series-${selected})` }} />
+        </div>
+        <p aria-hidden className="absolute inset-x-0 top-full mt-2.5 flex justify-between text-xs text-subtle">
+          <span>Last {last} {last === 1 ? "trade" : "trades"}</span><span>Now</span>
+        </p>
+      </div>
+    </div>
   );
 }

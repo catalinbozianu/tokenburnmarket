@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Glyph } from "@/components/ui/glyph";
+import { ShareLink } from "@/components/ui/share-link";
 import { CommunityBoard } from "@/components/leaderboard/community-board";
 import { communityBySlug } from "@/lib/community-queries";
 import { parseBoardQuery } from "@/lib/leaderboard";
@@ -44,19 +46,16 @@ export default async function CommunityLeaderboardPage({
   if (!community) notFound();
 
   return (
-    <section className="mx-auto max-w-[1200px] px-4 pb-24 pt-14 sm:px-6 lg:px-12">
-      <header>
-        <p className="type-label">community leaderboard</p>
-        <h1 className="type-title mt-3">{community.name}</h1>
-        <Link
-          href={`/c/${community.slug}`}
-          className="type-data mt-2 inline-block text-[0.8rem] text-subtle hover:text-foreground"
-        >
-          back to /c/{community.slug}
-        </Link>
+    <section className="shell page">
+      <header className="mb-9 flex flex-wrap items-end justify-between gap-5">
+        <div>
+          <Link href={`/c/${community.slug}`} className="eyebrow mb-3 hover:underline">
+            <Glyph name="back" size={16} />Community
+          </Link>
+          <h1 className="type-title">{community.name} leaderboard</h1>
+        </div>
+        <ShareLink />
       </header>
-
-      <div className="signal-rail my-10" aria-hidden />
 
       <CommunityBoard
         community={community}
@@ -64,9 +63,9 @@ export default async function CommunityLeaderboardPage({
         showSwitches
       />
 
-      <p className="mt-6 max-w-[56ch] text-[0.85rem] text-subtle">
-        The percent next to a name is the share of their cost that is verified. The rest is reported: the agent gives us no message identifiers to check against. Quarantined days
-        are left out entirely.
+      <p className="mt-6 max-w-[65ch] text-sm text-muted">
+        This board ranks all current members. The public league only counts eligible days for a builder’s first public team.{" "}
+        <Link href="/docs/verification" className="text-foreground underline">How checks work</Link>
       </p>
     </section>
   );

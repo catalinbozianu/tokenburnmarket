@@ -166,8 +166,10 @@ describe("parseBoardQuery", () => {
     });
     expect(parseBoardQuery({ period: "fortnight", metric: "vibes" })).toEqual({
       period: "week",
-      metric: "cost",
+      metric: "tokens",
     });
+    expect(parseBoardQuery({})).toEqual({ period: "week", metric: "tokens" });
+    expect(parseBoardQuery({ metric: "cost" }).metric).toBe("cost");
   });
 
   it("takes the first value when a param repeats", () => {

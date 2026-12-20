@@ -25,12 +25,14 @@ export default async function MarketShareCard({ params }: { params: Promise<{ id
   const { id } = await params;
   const market = UUID.test(id) ? await marketById(id) : null;
   if (!market) return renderCard(siteCard());
+  const tradable = isTradable(market.status, market.closesAt);
 
   return renderCard(
     marketCard({
       question: market.question,
       scopeLine: scopeLine(market),
-      closesLine: isTradable(market.status, market.closesAt)
+      tradable,
+      closesLine: tradable
         ? formatClosesIn(market.closesAt)
         : statusLabel(displayStatus(market.status, market.closesAt)),
       outcomes: market.outcomes,

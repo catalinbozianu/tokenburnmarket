@@ -45,8 +45,8 @@ export async function builderUsage(
       cacheWriteTokens: usageDays.cacheWriteTokens,
       outputTokens: usageDays.outputTokens,
       reasoningTokens: usageDays.reasoningTokens,
-      trustLevel: usageDays.trustLevel,
       measurement: usageDays.measurement,
+      trustLevel: usageDays.trustLevel,
     })
     .from(usageDays)
     .where(
@@ -62,6 +62,14 @@ export async function builderUsage(
   return summarizeUsage(rows, days);
 }
 
+export async function hasScoredUsage(builderId: string): Promise<boolean> {
+  const [day] = await db.select({ day: builderDays.day }).from(builderDays).where(and(
+    eq(builderDays.builderId, builderId),
+    sql`${builderDays.totalTokens} > 0 and ${builderDays.trustLevelMin} <> 'quarantined'`,
+  )).limit(1);
+  return Boolean(day);
+}
+
 /** A Builder's complete accepted history, using the same daily rollup as leaderboards. */
 export async function builderUsageHistory(builderId: string): Promise<UsageHistory> {
   const rows = await db
@@ -72,7 +80,7 @@ export async function builderUsageHistory(builderId: string): Promise<UsageHisto
     })
     .from(builderDays)
     .where(
-      and(eq(builderDays.builderId, builderId), sql`${builderDays.trustLevelMin} <> 'quarantined'`),
+      and(eq(builderDays.builderId, builderId), sql`${builderDays.trustLevelMin} <> 'quarantined' and (${builderDays.totalTokens} > 0 or ${builderDays.costUsd} > 0)`),
     );
 
   return summarizeUsageHistory(rows);
@@ -114,7 +122,7 @@ export const cachedBurnSeasons = unstable_cache(
       })
       .from(builderDays)
       .where(
-        and(eq(builderDays.builderId, builderId), sql`${builderDays.trustLevelMin} <> 'quarantined'`),
+        and(eq(builderDays.builderId, builderId), sql`${builderDays.trustLevelMin} <> 'quarantined' and (${builderDays.totalTokens} > 0 or ${builderDays.costUsd} > 0)`),
       );
 
     return {

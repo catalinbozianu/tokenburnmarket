@@ -82,7 +82,7 @@ export function Logo({ size = 28 }: { size?: number }) {
   return (
     <span className="inline-flex items-center gap-2.5">
       <LogoMark size={size} />
-      <Wordmark className="text-[1.05rem]" />
+      <Wordmark className="text-[1.15rem] tracking-[-0.045em]" />
     </span>
   );
 }

@@ -13,17 +13,17 @@ export const CARD_SIZE = { width: 1200, height: 630 };
 const BARS = [3, 5, 9, 6, 4];
 
 const INK = {
-  background: "#050510",
-  surface: "#0f0f1f",
-  sunken: "#0a0a1a",
-  border: "#252535",
-  foreground: "#f0f0f5",
-  muted: "#9090a0",
-  subtle: "#767686",
-  primary: "#ffd900",
-  primaryText: "#ffe452",
-  ember: "#c41e3a",
-  cyber: "#00f0ff",
+  background: "#0c0d0e",
+  surface: "#141517",
+  sunken: "#0e0f11",
+  border: "#2b2d30",
+  foreground: "#f7f7f5",
+  muted: "#b6b7bb",
+  subtle: "#999ba2",
+  primary: "#ffda33",
+  primaryText: "#ffdc47",
+  ember: "#ff7950",
+  cyber: "#64d5ff",
 };
 
 function Mark({ cell }: { cell: number }) {
@@ -89,7 +89,7 @@ function Panel({ card }: { card: ShareCard }) {
       style={{
         display: "flex",
         flexDirection: "column",
-        width: 400,
+        width: rows.some((row) => row.tone === "rival") ? 460 : 400,
         flexShrink: 0,
         border: `1px solid ${INK.border}`,
         borderRadius: 14,
@@ -128,7 +128,7 @@ function Panel({ card }: { card: ShareCard }) {
               <div
                 style={{
                   width: `${Math.round(row.fill * 100)}%`,
-                  background: INK.primary,
+                  background: row.tone === "rival" ? INK.cyber : INK.primary,
                   borderRadius: 3,
                 }}
               />
@@ -141,9 +141,10 @@ function Panel({ card }: { card: ShareCard }) {
 }
 
 export async function renderCard(card: ShareCard) {
-  const [pixel, mono] = await Promise.all([
+  const [pixel, mono, artwork] = await Promise.all([
     readFile(new URL("./GeistPixel-Circle.ttf", import.meta.url)),
     readFile(new URL("./GeistMono-Medium.ttf", import.meta.url)),
+    card.artwork ? readFile(new URL("./burn-share.png", import.meta.url)) : null,
   ]);
 
   return new ImageResponse(
@@ -157,7 +158,7 @@ export async function renderCard(card: ShareCard) {
           padding: 64,
           background: INK.background,
           backgroundImage:
-            "radial-gradient(700px 360px at 90% -10%, rgba(255,217,0,0.09), transparent 60%)",
+            "radial-gradient(700px 360px at 90% -10%, rgba(255,218,51,0.09), transparent 60%)",
           color: INK.foreground,
           fontFamily: "Geist Mono",
         }}
@@ -173,7 +174,7 @@ export async function renderCard(card: ShareCard) {
           style={{
             display: "flex",
             flex: 1,
-            alignItems: "flex-end",
+            alignItems: "center",
             justifyContent: "space-between",
             gap: 48,
           }}
@@ -192,7 +193,11 @@ export async function renderCard(card: ShareCard) {
             ) : null}
           </div>
 
-          {card.rows && card.rows.length > 0 ? <Panel card={card} /> : null}
+          {artwork ? (
+            // ImageResponse embeds the PNG directly. There is no browser image request.
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={`data:image/png;base64,${artwork.toString("base64")}`} width={540} height={360} alt="" />
+          ) : card.rows && card.rows.length > 0 ? <Panel card={card} /> : null}
         </div>
 
         <div

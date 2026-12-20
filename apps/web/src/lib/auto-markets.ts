@@ -64,15 +64,15 @@ export async function runAutoMarkets(
   const week = utcWeekOf(now);
   const run: AutoMarketRun = { day, week, created: [], skipped: [], declined: [] };
 
-  const record = async (key: string, plan: MarketPlan, createdBy: string) => {
-    const created = await store.create({ ...plan, autoKey: key }, createdBy);
-    (created ? run.created : run.skipped).push(key);
+  const record = async (plan: MarketPlan, createdBy: string) => {
+    const created = await store.create(plan, createdBy);
+    (created ? run.created : run.skipped).push(plan.autoKey);
   };
 
   for (const community of await store.communities()) {
     const key = autoMarketKey("top_burner", community.id, week);
-    if (community.members.length === 0) {
-      run.declined.push({ key, reason: "no members" });
+    if (community.members.length < 2) {
+      run.declined.push({ key, reason: "fewer than two members" });
       continue;
     }
     const params: TopBurnerParams = {
@@ -93,7 +93,7 @@ export async function runAutoMarkets(
       run.declined.push({ key, reason: plan.error });
       continue;
     }
-    await record(key, plan.value, community.ownerId);
+    await record(plan.value, community.ownerId);
   }
 
   const raceKey = autoMarketKey("model_race", "global", day);
@@ -128,7 +128,7 @@ export async function runAutoMarkets(
     run.declined.push({ key: raceKey, reason: plan.error });
     return run;
   }
-  await record(raceKey, plan.value, admin);
+  await record(plan.value, admin);
 
   return run;
 }

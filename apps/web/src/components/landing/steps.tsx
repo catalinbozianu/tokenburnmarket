@@ -15,13 +15,13 @@ const steps = [
   {
     n: "02",
     title: "Burn",
-    body: "Your agent usage syncs through ccusage and mints credits every day. The curve flattens, so whales earn more, not everything.",
-    detail: "Claude Code · Codex · Cursor · 40+ agents",
+    body: "Matching T3 Code turns or provider reports earn daily credits. Score with your team.",
+    detail: "Claude Code · Codex · Antigravity",
   },
   {
     n: "03",
     title: "Bet",
-    body: "Markets on who burns what, inside your community or on the global board. Always liquid. Winning shares pay one credit.",
+    body: "Pick an outcome. Sell your shares before close or hold them. Each winning share pays one credit.",
     detail: "no cash in · no cash out",
   },
 ];

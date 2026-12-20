@@ -1,346 +1,184 @@
 "use client";
 
-/*
-  Buy and sell against the AMM. The preview under the field is `lmsrQuote` from
-  core, the same function the server prices with, so what the number says here
-  is what the trade costs unless somebody else trades first. When that happens
-  the server refuses and offers the new price, which is the second submit.
-*/
-
-import { lmsrQuote, type LmsrQuote } from "@tokenburnmarket/core";
-import { useActionState, useMemo, useState } from "react";
+import Link from "next/link";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Glyph } from "@/components/ui/glyph";
 import { formatReturn, LONG_ODDS_PRICE, winScenario } from "@/lib/bets";
-import { formatCredits, formatDelta } from "@/lib/credits";
-import { formatPriceCents, normalizeShareAmount } from "@/lib/markets";
 import type { OutcomePrice } from "@/lib/market-queries";
+import { formatPriceCents, MAX_TRADE_SHARES } from "@/lib/markets";
 import {
-  allocationBudget,
-  BALANCE_ALLOCATION_PRESETS,
-  displayedTradeAmount,
-  sharesForBalanceAllocation,
+  allocationBudget, BALANCE_ALLOCATION_PRESETS, orderPreview, shareInputValue, tradeAmount,
+  type TicketMode,
 } from "@/lib/trade-allocation";
-import { placeTrade, type TradeState } from "./actions";
+import type { TradeState } from "./actions";
 
-const initialState: TradeState = { status: "idle" };
-
-const field =
-  "mt-2 w-full rounded-(--radius-control) border border-border bg-surface-sunken px-3 text-sm " +
-  "text-foreground placeholder:text-subtle";
+export type BuyRestriction = ReturnType<typeof import("@/lib/trade").participantLimit> | "membership";
 
 export function TradeForm({
-  marketId,
-  b,
-  outcomes,
-  held,
-  balance,
+  marketId, b, outcomes, index, held, balance, viewerId, restriction, communitySlug, select, state, action, pending,
 }: {
-  marketId: string;
-  b: number;
-  outcomes: readonly OutcomePrice[];
-  /** Shares the viewer holds, by outcome id. Decides what they may sell. */
-  held: Readonly<Record<string, number>>;
-  balance: number;
+  marketId: string; b: number; outcomes: OutcomePrice[]; index: number; held: number;
+  balance: number | null; viewerId: string | null; restriction: BuyRestriction; communitySlug: string | null;
+  state: TradeState; action: (data: FormData) => void; pending: boolean;
+  select: (index: number) => void;
 }) {
-  const [state, action, pending] = useActionState(placeTrade, initialState);
-  const [outcomeId, setOutcomeId] = useState(outcomes[0]?.id ?? "");
-  const [side, setSide] = useState<"buy" | "sell">("buy");
-  const [manualAmount, setManualAmount] = useState("10");
-  const [allocationPercent, setAllocationPercent] = useState<number | null>(null);
-  const [editingAfterFill, setEditingAfterFill] = useState(false);
-
-  const holding = held[outcomeId] ?? 0;
-  const allocatedShares = useMemo(() => {
-    if (allocationPercent === null || side !== "buy") return null;
-    const outcomeIndex = outcomes.findIndex((outcome) => outcome.id === outcomeId);
-    return sharesForBalanceAllocation({
-      sharesOutstanding: outcomes.map((outcome) => outcome.sharesOutstanding),
-      b,
-      outcomeIndex,
-      balance,
-      percent: allocationPercent,
-    });
-  }, [allocationPercent, b, balance, outcomeId, outcomes, side]);
-  const amount = displayedTradeAmount({
-    manualAmount,
-    allocatedShares,
-    lastTradeFilled: state.status === "filled",
-    editingNextTrade: editingAfterFill,
+  const own = restriction && typeof restriction === "object" ? restriction.onlyOutcome : null;
+  const canBuy = restriction === null || own === index;
+  const [mode, setMode] = useState<TicketMode>(!canBuy && held > 0 ? "sell" : "budget");
+  const [manualAmount, setAmount] = useState("10");
+  // This form remounts on outcome changes. Show a receipt only for a submission here.
+  const [edited, setEdited] = useState(true);
+  const filled = state.status === "filled" && !edited;
+  const amount = filled ? "" : manualAmount;
+  const selected = outcomes[index];
+  const selling = mode === "sell";
+  const preview = orderPreview({
+    book: outcomes.map((row) => row.sharesOutstanding), b, index, mode, value: amount, held,
   });
+  const { quote } = preview;
+  const win = quote && !selling ? winScenario(quote.shares, quote.credits) : null;
+  const insufficient = balance !== null && !selling && quote && quote.credits > balance;
+  const disabled = !quote || pending || Boolean(insufficient) || (!canBuy && !selling);
+  const available = selling ? Math.min(MAX_TRADE_SHARES, held) : balance;
+  const nextPath = `/m/${marketId}?outcome=${selected.id}#trade`;
+  const message = insufficient ? "That costs more than your available credits." : amount && preview.error;
 
-  const preview = useMemo<LmsrQuote | null>(() => {
-    const shares = normalizeShareAmount(amount);
-    const index = outcomes.findIndex((outcome) => outcome.id === outcomeId);
-    if (!shares.ok || index < 0) return null;
-    // Selling more than is held is refused by the server; do not quote it either.
-    if (side === "sell" && shares.value > holding) return null;
-    try {
-      return lmsrQuote(
-        outcomes.map((outcome) => outcome.sharesOutstanding),
-        b,
-        index,
-        side,
-        shares.value,
-      );
-    } catch {
-      return null;
-    }
-  }, [amount, b, holding, outcomeId, outcomes, side]);
+  function edit(value: string) {
+    setAmount(value);
+    setEdited(true);
+  }
 
-  const tooExpensive = side === "buy" && preview !== null && preview.credits > balance;
-  // What the buy pays if it wins. A sell has no such line: it is paid now.
-  const ifWins = side === "buy" && preview ? winScenario(preview.shares, preview.credits) : null;
-  const longOdds = ifWins !== null && preview !== null && preview.averagePrice >= LONG_ODDS_PRICE;
-  const offered = state.status === "price_moved" ? state.offered : undefined;
-  const sliderPercent = allocationPercent ?? 10;
-  const sliderBudget = allocationBudget(balance, sliderPercent);
+  function switchMode(next: TicketMode) {
+    if (next === mode) return;
+    if (next === "sell" || selling) edit("");
+    else edit(quote ? shareInputValue(next === "budget" ? quote.credits : quote.shares) : "");
+    setMode(next);
+  }
 
   return (
-    <form action={action} onSubmit={() => setEditingAfterFill(false)}>
+    <form action={action} onSubmit={() => setEdited(false)} className="panel min-w-0 p-4 sm:p-6">
+      <input type="hidden" name="viewerId" value={viewerId ?? ""} />
       <input type="hidden" name="marketId" value={marketId} />
-      <input type="hidden" name="outcomeId" value={outcomeId} />
-      <input type="hidden" name="side" value={side} />
-      <input
-        type="hidden"
-        name="previewAveragePrice"
-        value={preview ? preview.averagePrice.toFixed(8) : "0"}
-      />
-
-      <fieldset>
-        <legend className="type-label">outcome</legend>
-        <p className="mt-2 text-[0.85rem] text-muted">
-          Pick the outcome you think wins. Each share pays 1 credit if it does.
-        </p>
-        <div className="mt-3 space-y-2">
-          {outcomes.map((outcome) => (
-            <label
-              key={outcome.id}
-              className="flex cursor-pointer items-center gap-3 rounded-(--radius-control) border border-border-faint px-3 py-2 hover:border-primary-border"
-              htmlFor={`outcome-${outcome.id}`}
-            >
-              <input
-                id={`outcome-${outcome.id}`}
-                type="radio"
-                name="outcomeChoice"
-                value={outcome.id}
-                checked={outcomeId === outcome.id}
-                onChange={() => {
-                  setOutcomeId(outcome.id);
-                  setEditingAfterFill(true);
-                }}
-                className="accent-[color:var(--primary)]"
-              />
-              <span className="truncate text-[0.92rem]">{outcome.label}</span>
-              <span className="type-data ml-auto text-[0.85rem] text-cyber tabular-nums">
-                {formatPriceCents(outcome.price)}
-              </span>
-            </label>
-          ))}
+      <input type="hidden" name="outcomeId" value={selected.id} />
+      <input type="hidden" name="side" value={selling ? "sell" : "buy"} />
+      <input type="hidden" name="shares" value={quote?.shares ?? ""} />
+      <input type="hidden" name="maxCredits" value={preview.ceiling ?? ""} />
+      <input type="hidden" name="previewAveragePrice" value={quote?.averagePrice ?? ""} />
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="type-heading">{balance === null ? "Preview trade" : "Trade"}</h2>
+        {balance !== null && <span className="type-data flex items-center gap-1.5 text-sm text-muted">
+          <Glyph name="credits" size={16} className="text-primary" />{tradeAmount(balance)} cr
+        </span>}
+      </div>
+      <fieldset disabled={pending} className="min-w-0">
+        <legend className="sr-only">Order</legend>
+        {balance !== null && (
+          <div className="segmented mb-4 w-full">
+            <button type="button" aria-pressed={!selling} onClick={() => switchMode("budget")} disabled={!canBuy} className="disabled:opacity-45">Buy</button>
+            <button type="button" aria-pressed={selling} onClick={() => switchMode("sell")} disabled={!held} className="disabled:opacity-45">Sell</button>
+          </div>
+        )}
+        <label className="type-label block" htmlFor="order-outcome">Outcome</label>
+        <div className="relative mt-2 flex items-center">
+          <span aria-hidden className="pointer-events-none absolute left-3.5 size-2.5 rounded-[2px]" style={{ background: `var(--series-${index})` }} />
+          <select id="order-outcome" value={index} onChange={(event) => select(Number(event.target.value))}
+            className="h-12 w-full min-w-0 appearance-none truncate rounded-control border border-border-strong bg-surface-sunken pr-8 pl-9 text-sm font-medium hover:border-subtle">
+            {outcomes.map((item, i) => <option value={i} key={item.id}>{item.label} · {formatPriceCents(item.price)}</option>)}
+          </select>
+          <Glyph name="down" size={16} className="pointer-events-none absolute right-3 text-muted" />
         </div>
+        <div className="mt-4 flex min-h-9 items-center justify-between">
+          <label htmlFor="order-amount" className="type-label">{mode === "budget" ? "Credit budget" : selling ? "Shares to sell" : "Shares to buy"}</label>
+          {!selling ? (
+            <button type="button" onClick={() => switchMode(mode === "budget" ? "shares" : "budget")}
+              className="flex items-center gap-1.5 py-2 text-xs text-muted hover:text-primary-text">
+              <Glyph name="swap" size={14} />{mode === "budget" ? "Use shares" : "Use credits"}
+            </button>
+          ) : <span className="text-xs text-muted">{tradeAmount(held)} held</span>}
+        </div>
+        <div className="relative mt-1 flex items-center">
+          <input type="number" step="0.0001" min="0.0001" required inputMode="decimal" id="order-amount" autoComplete="off"
+            placeholder="0" value={amount} onChange={(event) => edit(event.target.value)} aria-invalid={Boolean(message)}
+            className="type-data h-14 w-full min-w-0 rounded-control border border-border-strong bg-surface-sunken pr-16 pl-3.5 text-xl font-medium placeholder:text-subtle [&::-webkit-inner-spin-button]:appearance-none" />
+          <span className="pointer-events-none absolute right-3.5 text-sm text-subtle">{mode === "budget" ? "cr" : "shares"}</span>
+        </div>
+        {mode !== "shares" && (
+          <div className="mt-2 grid grid-cols-4 gap-1.5">
+            {(available === null ? [5, 10, 25, 50] : BALANCE_ALLOCATION_PRESETS).map((part) => {
+              const value = available === null ? part : allocationBudget(available, part);
+              return <button type="button" key={part} disabled={!value} aria-pressed={Number(amount) === value && value > 0}
+                className="min-h-10 rounded-control border border-border text-sm font-medium text-muted hover:border-subtle hover:text-foreground disabled:opacity-50 aria-pressed:border-primary-border aria-pressed:bg-primary-subtle aria-pressed:text-primary-text"
+                onClick={() => edit(shareInputValue(value))}>
+                {available === null ? `${part} cr` : part === 100 ? "Max" : `${part}%`}
+              </button>;
+            })}
+          </div>
+        )}
+        {available !== null && available > 0 && mode !== "shares" && (
+          <input type="range" min={0} max={100} step={1} aria-label={selling ? "Percent of holding" : "Percent of balance"}
+            className="mt-2 block h-7 w-full cursor-pointer accent-primary"
+            value={Math.max(0, Math.min(100, Math.round((Number(amount) || 0) * 100 / available)))}
+            onChange={(event) => edit(shareInputValue(allocationBudget(available, Number(event.target.value))))} />
+        )}
+
+        {!edited && !pending && state.message && (
+          <p role="alert" className="mt-4 text-sm text-ember">{state.message} {state.status === "price_moved" && "Review the updated quote before submitting again."}</p>
+        )}
+        {message && <p className="mt-3 text-sm text-destructive" role="alert">{message}</p>}
+        {filled && state.filled && (
+          <div role="status" className="mt-4 border-t border-border pt-4 text-sm">
+            <p className="flex items-center gap-2 font-semibold text-won"><Glyph name="check" />Trade filled</p>
+            <p className="mt-1 text-muted">{state.filled.side === "buy" ? "Bought" : "Sold"} {tradeAmount(state.filled.shares)} shares for {tradeAmount(state.filled.credits)} cr at {formatPriceCents(state.filled.averagePrice)} on average.</p>
+          </div>
+        )}
+        {quote && (
+          <div className="mt-4 border-t border-border pt-4">
+            <dl className="space-y-2 text-sm text-muted" aria-live="polite">
+              <QuoteLine label="Average price" value={formatPriceCents(quote.averagePrice)} />
+              <QuoteLine label="Shares" value={tradeAmount(quote.shares)} />
+              <QuoteLine label={selling ? "You receive" : "You pay"} value={`${tradeAmount(quote.credits)} cr`} />
+              {win && <QuoteLine label="Payout if it wins" value={`${tradeAmount(win.payout)} cr`} />}
+            </dl>
+            {win && <>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-1 text-sm font-medium">
+                <span>Potential profit</span>
+                <span className="type-data text-won">+{tradeAmount(win.profit)} cr ({formatReturn(win.returnRate)})</span>
+              </div>
+              <p className="mt-1 text-xs text-muted">If it loses, you lose {tradeAmount(quote.credits)} cr.</p>
+              {quote.averagePrice >= LONG_ODDS_PRICE && <p className="mt-3 text-sm text-ember">At this price you risk most of the payout for very little upside.</p>}
+            </>}
+            {mode === "budget" && quote.shares === MAX_TRADE_SHARES && <p className="mt-2 text-xs text-muted">Limited to 100,000 shares per trade.</p>}
+          </div>
+        )}
+
+        {balance === null ? (
+          <Button as={Link} href={`/signin?next=${encodeURIComponent(nextPath)}`} className="mt-5 min-h-12 w-full">
+            Sign in to trade<Glyph name="arrow" size={16} />
+          </Button>
+        ) : !selling && restriction === "threshold" ? (
+          <p className="mt-4 text-sm text-muted">You can follow this market. You can’t buy either side of your own usage target.</p>
+        ) : !selling && own !== null && own !== index ? (
+          <p className="mt-4 text-sm text-muted">
+            Racers can only back their own outcome.{" "}
+            <button type="button" className="inline-link" onClick={() => select(own)}>Back {outcomes[own].label}</button>
+          </p>
+        ) : !canBuy && !selling ? (
+          <p className="mt-4 text-sm text-muted">Only members can buy. <Link href={`/c/${communitySlug}#invite`} className="inline-link">How to join</Link></p>
+        ) : (
+          <Button type="submit" className="mt-5 min-h-12 w-full" disabled={disabled}>
+            {pending ? "Placing trade…" : selling ? "Sell shares" : "Buy shares"}
+          </Button>
+        )}
+        {!filled && (selling || canBuy) && <p className="mt-3 text-xs leading-relaxed text-subtle">
+          {selling ? "The sale pauses if proceeds fall by more than 1%." :
+            mode === "budget" ? "You’ll never spend more than your budget." : "You’ll never pay more than the displayed cost."} Play credits only.
+        </p>}
       </fieldset>
-
-      <div className="mt-6 flex gap-2" role="group" aria-label="Side">
-        {(["buy", "sell"] as const).map((option) => (
-          <button
-            key={option}
-            type="button"
-            aria-pressed={side === option}
-            onClick={() => {
-              setSide(option);
-              setAllocationPercent(null);
-              setEditingAfterFill(true);
-            }}
-            className={`h-9 flex-1 rounded-(--radius-control) border text-sm ${
-              side === option
-                ? "border-primary-border bg-primary-subtle text-foreground"
-                : "border-border-faint text-muted hover:text-foreground"
-            }`}
-          >
-            {option === "buy" ? "Buy" : "Sell"}
-          </button>
-        ))}
-      </div>
-
-      {side === "buy" ? (
-        <fieldset className="mt-6 border-t border-border-faint pt-5">
-          <div className="flex min-h-6 items-baseline justify-between gap-4">
-            <legend className="type-label">invest from balance</legend>
-            <output
-              className="type-data text-right text-[0.8rem] text-cyber tabular-nums"
-              aria-live="polite"
-            >
-              {allocationPercent === null
-                ? "choose a percentage"
-                : `${allocationPercent}% · ${formatCredits(sliderBudget)} cr`}
-            </output>
-          </div>
-
-          <div
-            className="mt-3 grid grid-cols-4 gap-2"
-            role="group"
-            aria-label="Balance allocation presets"
-          >
-            {BALANCE_ALLOCATION_PRESETS.map((percent) => (
-              <button
-                key={percent}
-                type="button"
-                aria-pressed={allocationPercent === percent}
-                onClick={() => {
-                  setAllocationPercent(percent);
-                  setEditingAfterFill(true);
-                }}
-                className={`type-data h-10 rounded-(--radius-control) border text-[0.8rem] transition-[background-color,border-color,color,transform] duration-150 ease-(--ease-out-expo) active:translate-y-px ${
-                  allocationPercent === percent
-                    ? "border-primary-border bg-primary-subtle text-primary-text"
-                    : "border-border-faint text-muted hover:border-border-strong hover:text-foreground"
-                }`}
-              >
-                {percent === 100 ? "max" : `${percent}%`}
-              </button>
-            ))}
-          </div>
-
-          <label className="mt-4 block" htmlFor="balance-allocation">
-            <span className="sr-only">Percentage of Credit balance to invest</span>
-            <span className="relative flex h-10 items-center">
-              <span
-                aria-hidden="true"
-                className="absolute inset-x-0 h-1 overflow-hidden rounded-full bg-surface-sunken"
-              >
-                <span
-                  className="block h-full bg-primary transition-[width] duration-150 ease-(--ease-out-expo)"
-                  style={{ width: `${sliderPercent}%` }}
-                />
-              </span>
-              <input
-                id="balance-allocation"
-                type="range"
-                min="1"
-                max="100"
-                step="1"
-                value={sliderPercent}
-                onChange={(event) => {
-                  setAllocationPercent(Number(event.target.value));
-                  setEditingAfterFill(true);
-                }}
-                aria-valuetext={`${sliderPercent}% of balance, ${formatCredits(sliderBudget)} credits`}
-                className="allocation-slider relative w-full"
-              />
-            </span>
-            <span className="type-data flex justify-between text-[0.7rem] text-subtle" aria-hidden="true">
-              <span>1%</span>
-              <span>100%</span>
-            </span>
-          </label>
-        </fieldset>
-      ) : null}
-
-      <label className="mt-6 block" htmlFor="shares">
-        <span className="type-label">shares</span>
-        <input
-          id="shares"
-          name="shares"
-          inputMode="decimal"
-          required
-          value={amount}
-          onChange={(event) => {
-            setManualAmount(event.target.value);
-            setAllocationPercent(null);
-            setEditingAfterFill(true);
-          }}
-          className={`${field} type-data h-10 tabular-nums`}
-        />
-      </label>
-      <p className="type-data mt-2 text-[0.8rem] text-subtle tabular-nums">
-        {side === "sell"
-          ? `you hold ${formatCredits(holding)} shares`
-          : `balance ${formatCredits(balance)} cr`}
-      </p>
-
-      <dl className="mt-6 space-y-1.5 border-t border-border-faint pt-4 text-[0.85rem]">
-        <Line
-          term={side === "buy" ? "cost" : "proceeds"}
-          value={preview ? `${formatCredits(preview.credits)} cr` : "-"}
-        />
-        <Line
-          term="average price"
-          value={preview ? formatPriceCents(preview.averagePrice) : "-"}
-        />
-        <Line
-          term="price after"
-          value={preview ? formatPriceCents(preview.priceAfter) : "-"}
-        />
-        {side === "buy" ? (
-          <>
-            <Line
-              term="pays if it wins"
-              value={ifWins ? `${formatCredits(ifWins.payout)} cr` : "-"}
-            />
-            <Line
-              term="profit if it wins"
-              value={
-                ifWins
-                  ? `${formatDelta(ifWins.profit)} cr · ${formatReturn(ifWins.returnRate)}`
-                  : "-"
-              }
-              tone={ifWins && ifWins.profit > 0 ? "won" : undefined}
-            />
-          </>
-        ) : null}
-      </dl>
-
-      {longOdds && preview && ifWins ? (
-        <p className="mt-3 text-[0.85rem] text-muted">
-          At {formatPriceCents(preview.averagePrice)} a win returns{" "}
-          {formatReturn(ifWins.returnRate)}. A loss takes all {formatCredits(preview.credits)} cr.
-        </p>
-      ) : null}
-
-      {offered ? (
-        <label className="mt-5 flex items-start gap-3" htmlFor="acceptSlippage">
-          <input
-            id="acceptSlippage"
-            type="checkbox"
-            name="acceptSlippage"
-            className="mt-1 accent-[color:var(--primary)]"
-          />
-          <span className="text-[0.88rem] text-muted">
-            Take it at {formatPriceCents(offered.averagePrice)}, {formatCredits(offered.credits)} cr.
-          </span>
-        </label>
-      ) : null}
-
-      <div className="mt-6 flex items-center gap-4">
-        <Button type="submit" disabled={pending || preview === null || tooExpensive}>
-          {pending ? "Working" : side === "buy" ? "Buy shares" : "Sell shares"}
-        </Button>
-        <span aria-live="polite" className="type-data text-[0.8rem]">
-          {state.status === "filled" && state.filled && amount === "" ? (
-            <span className="text-[color:var(--won)]">
-              {state.filled.side === "buy" ? "Bought" : "Sold"}{" "}
-              {formatCredits(state.filled.shares)} at{" "}
-              {formatPriceCents(state.filled.averagePrice)}
-            </span>
-          ) : null}
-          {state.status === "error" || state.status === "price_moved" ? (
-            <span className="text-[color:var(--destructive)]">{state.message}</span>
-          ) : null}
-          {tooExpensive ? (
-            <span className="text-[color:var(--destructive)]">Not enough credits.</span>
-          ) : null}
-        </span>
-      </div>
     </form>
   );
 }
 
-function Line({ term, value, tone }: { term: string; value: string; tone?: "won" }) {
-  return (
-    <div className="flex items-baseline justify-between gap-4">
-      <dt className="type-label text-subtle">{term}</dt>
-      <dd className={`type-data tabular-nums ${tone === "won" ? "text-[color:var(--won)]" : ""}`}>
-        {value}
-      </dd>
-    </div>
-  );
+function QuoteLine({ label, value }: { label: string; value: string }) {
+  return <div className="flex flex-wrap justify-between gap-1"><dt>{label}</dt><dd className="type-data text-foreground">{value}</dd></div>;
 }

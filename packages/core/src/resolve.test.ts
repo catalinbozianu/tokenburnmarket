@@ -71,6 +71,60 @@ const modelRace: ModelRaceParams = {
   models: ["claude-opus-4", "gpt-5"],
 };
 
+describe("verified settlement", () => {
+  const top = { ...topBurner, rulesVersion: 2 as const, roster: [ADA, BEN] };
+  const pair = { ...headToHead, rulesVersion: 2 as const };
+  const target = { ...threshold, rulesVersion: 2 as const };
+  const race = { ...modelRace, rulesVersion: 2 as const };
+  const ada = builder(ADA, "ada", 42);
+  const ben = builder(BEN, "ben", 20);
+
+  it("breaks equal cost by tokens and refunds an exact lead tie regardless of handles", () => {
+    const equal = builder(BEN, "zzz", ada.costUsd, ada.totalTokens);
+    const outcome = resolveMarket(top, snapshot({ builders: [ada, equal] }));
+    expect(outcome).toEqual({ kind: "void", reason: "The leaders tied on verified usage cost and tokens." });
+    expect(resolveMarket(top, snapshot({ builders: [{ ...equal, handle: "aaa" }, ada] }))).toEqual(outcome);
+    expect(resolveMarket(top, snapshot({ builders: [ada, { ...equal, totalTokens: 10 }] })))
+      .toMatchObject({ kind: "win", winningOutcomeRef: { builderId: BEN } });
+    expect(resolveMarket({ ...top, roster: [ADA, BEN, CHE] }, snapshot({
+      builders: [ada, equal, builder(CHE, "che", 50)],
+    }))).toMatchObject({ kind: "win", winningOutcomeRef: { builderId: CHE } });
+  });
+
+  it("counts only the frozen field, including for holds", () => {
+    for (const quarantine of [true, false]) {
+      const late = builder(CHE, "che", 200, 1_000, quarantine);
+      expect(resolveMarket(top, snapshot({ builders: [ada, ben, late] }))).toMatchObject({
+        kind: "win", winningOutcomeRef: { builderId: ADA },
+      });
+    }
+    expect(resolveMarket(top, snapshot({ builders: [ada, { ...ben, quarantined: true }] })).kind)
+      .toBe("hold");
+  });
+
+  it("returns stakes when a matchup lacks a second runner or a target lacks a reading", () => {
+    const one = snapshot({ builders: [ada] });
+    expect(resolveMarket(top, one).kind).toBe("void");
+    expect(resolveMarket(pair, one).kind).toBe("void");
+    expect(resolveMarket(target, snapshot({ builders: [ben] })).kind).toBe("void");
+    expect(resolveMarket(target, snapshot({ builders: [{ ...ada, costUsd: 0 }] })).kind).toBe("void");
+    expect(resolveMarket(target, one)).toMatchObject({ winningOutcomeRef: { kind: "threshold_missed" } });
+    expect(resolveMarket(pair, snapshot({ builders: [ada, ben] }))).toMatchObject({
+      winningOutcomeRef: { builderId: ADA },
+    });
+  });
+
+  it("holds for unresolved model evidence before checking the two-model minimum", () => {
+    const leader = { model: "a", totalTokens: 10 };
+    const other = { model: "b", totalTokens: 0 };
+    expect(resolveMarket(race, snapshot({ models: [leader, other] })).kind).toBe("void");
+    expect(resolveMarket(race, snapshot({ models: [leader, { ...other, quarantined: true }] })).kind)
+      .toBe("hold");
+    expect(resolveMarket(race, snapshot({ models: [leader, { ...other, totalTokens: 1 }] })))
+      .toMatchObject({ winningOutcomeRef: { model: "a" } });
+  });
+});
+
 describe("resolveMarket: top burner", () => {
   it("gives it to the highest usage cost", () => {
     const resolution = resolveMarket(

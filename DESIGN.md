@@ -1,94 +1,57 @@
 # tokenburnmarket design system
 
-Source of truth for how the product looks and moves. Tokens live in `apps/web/src/app/globals.css`; the mark lives in `apps/web/src/components/brand/logo.tsx`. If this document and the code disagree, fix one of them in the same PR.
+The web app uses a charcoal canvas, dense standings and original pixel art. The hierarchy should make it easy to see who leads, how a score changed and what a trade would cost. Keep competing teams, market odds and play credit balances visually distinct.
 
-## 1. Identity
+## Identity
 
-A trading floor for token burn, drawn in the Formidable "Digital Heritage" language: deep-space canvas, one loud yellow, a rare red ember, restrained cyan for anything that looks into the future (prices, forecasts). Nothing glows for decoration. Data is dense and aligned. Copy is short and human.
+Five bars with heights 3, 5, 9, 6 and 4 make a flame and a depth chart. The hot pixel sits on the tallest bar. Two open corners tie the mark to the Formidable family. Keep the pixel map in `apps/web/src/components/brand/logo.tsx` consistent with the brand assets and favicon. The wordmark is lowercase Geist with “burn” in the primary text color.
 
-**The mark.** Five stepped bars on a pixel grid, heights 3·5·9·6·4. Read left to right it is market depth; read as a silhouette it is a flame. The top pixel of the tallest bar is the ember (red). Two open corners frame it, never a full box, which is the family tie to the Formidable FF monogram. Regenerate `public/logo.svg`, `public/logo-light.svg`, and `src/app/icon.svg` from the same map if the bars change.
+The homepage pairs a large, three-line headline with the transparent chip and flame illustration in `apps/web/public/brand/burn.webp`. Its native aspect ratio is 3∶2. Reserve that space before the image loads. The PNG in `apps/web/src/app/burn-share.png` is the same art encoded for the social image renderer. Keep the art decorative and the words selectable. The homepage and sign-in page use a transparent pixel canvas for wind, heat and sparks. Pointer movement steers the flame. Tapping and scrolling feed it. Keep the chip fixed, let activity decay to rest and show the original artwork alone with reduced motion.
 
-**The wordmark.** `tokenburnmarket` in Geist semibold, lowercase, with `burn` in the primary text color. No spaces, no capitals, no tagline attached.
+## Color
 
-## 2. Color
+The source of truth is `apps/web/src/app/globals.css`. Components use semantic tokens. The social image renderer uses fixed dark equivalents because it runs outside the page.
 
-| Role | Token | Dark | Light | Use |
-| --- | --- | --- | --- | --- |
-| Canvas | `--background` | `#050510` | `#faf8f0` | Page |
-| Surface | `--surface` | `#0f0f1f` | `#ffffff` | Panels, rows |
-| Raised | `--surface-raised` | `#1a1a2e` | `#ffffff` | Popovers, hover fills |
-| Sunken | `--surface-sunken` | `#0a0a1a` | `#f1eee2` | Inputs, bar tracks |
-| Text | `--foreground` | `#f0f0f5` | `#14142b` | Copy |
-| Muted | `--muted-foreground` | `#a9a9b8` | `#4e4e64` | Supporting copy. At least 6.9:1 on every surface. |
-| Subtle | `--subtle-foreground` | `#8e8ea0` | `#676779` | Metadata. At least 4.7:1 on every surface. |
-| Border | `--border` / `--border-faint` / `--border-strong` | tonal | tonal | Dividers, controls |
-| Primary | `--primary` | `#ffd900` | `#003399` | Action, selection, focus, burn bars |
-| Ember | `--ember` | `#c41e3a` | `#b3172f` | The live dot, the honesty strip, the mark's hot pixel. Sparse. |
-| Cyber | `--cyber` | `#00f0ff` | `#007a8a` | Prices and forecasts only |
-| Won | `--won` | `#64f2b8` | `#0f8a5c` | Credits won, settled in your favor |
-| Destructive | `--destructive` | `#ef4444` | `#c62828` | Errors, irreversible actions |
-
-Rules:
-- Only CSS variables. No hex in components.
-- Yellow is the one primary per view. Buttons, focus, selection, and burn amounts share it on purpose.
-- Color never carries meaning alone: every badge, price, and state has a word next to it.
-- Dark is default. Light is an explicit choice stored under `tbm-theme` and applied before paint by the inline script in `layout.tsx`.
-- Light mode swaps yellow for EU blue as the primary; everything else keeps its role.
-
-## 3. Type
-
-| Level | Class | Face | Size |
+| Role | Token | Dark | Light |
 | --- | --- | --- | --- |
-| Display | `.type-display` | Geist Pixel Circle | `clamp(2.5rem, 6vw, 5rem)` |
-| Landing headline | `.type-display-hero` | Geist Pixel Circle | `clamp(3.25rem, 15vw, 6.75rem)` in one column, `9.5vw` from 1024px; landing page only |
-| Title | `.type-title` | Geist Pixel Circle | `clamp(2rem, 5.6vw, 2.5rem)`. The `h1` of every page except the landing page. |
-| Heading | `.type-heading` | Geist Pixel Circle | `clamp(1.35rem, 2.4vw, 1.75rem)`. Section headings. |
-| Body | default | Geist | 1rem, line-height 1.55 |
-| Label | `.type-label` | Geist Mono, uppercase, +0.08em | 0.72rem |
-| Data | `.type-data` | Geist Mono, tabular | inherits |
-| Pattern | `--font-pattern` | Geist Pixel Square | decorative only |
+| Canvas | `--background` | `#0c0d0e` | `#f8f8f5` |
+| Panel | `--surface` | `#141517` | `#ffffff` |
+| Raised | `--surface-raised` | `#1e2023` | `#f0f0ec` |
+| Sunken | `--surface-sunken` | `#0e0f11` | `#f5f5f1` |
+| Text | `--foreground` | `#f7f7f5` | `#141518` |
+| Secondary text | `--muted-foreground` | `#b6b7bb` | `#52555c` |
+| Tertiary text | `--subtle-foreground` | `#999ba2` | `#64676e` |
+| Divider | `--border` | `#2b2d30` | `#dedfd9` |
+| Action and first team | `--primary` | `#ffda33` | `#1747b0` |
+| Action text | `--primary-text` | `#ffdc47` | `#1747b0` |
+| Ember | `--ember` | `#ff7950` | `#ad3b1a` |
+| Prices and second team | `--cyber` | `#64d5ff` | `#006780` |
+| Gain | `--won` | `#6ae1ac` | `#067249` |
+| Error or loss | `--destructive` | `#ff8580` | `#ad2926` |
 
-Pixel faces are for titles and big numerals, never for paragraphs. Mono is for labels and numbers, never for prose. Tabular numerals everywhere numbers stack.
+Dark is the default. The explicit choice is stored as `tbm-theme` and applied before paint. Use one primary action per task. The first team's chart line is solid and the second is dashed. Other charts and generated emblems use `--series-0` through `--series-7`. Pair color with a label, sign, marker or line style.
 
-No text is smaller than 0.7rem (about 11px).
+## Type and layout
 
-A label above a title must add something the title and the navbar do not say, such as a breadcrumb (`docs / setup`) or a state (`community`, `unlisted`). The navbar marks the section you are in, so a top-level page does not repeat its section name above its title.
+- Geist handles body copy, navigation, titles and headings. Use `.type-title` for the page title and `.type-heading` for major sections. Give long questions and names room to wrap.
+- Geist Pixel Square highlights “tokens?” and large score figures. Geist Pixel Circle appears on link previews. Use pixel type sparingly.
+- Geist Mono carries concise labels and tabular data. Apply `.type-data` to values in lists and tables. Align the precision and unit within each column.
+- The `.shell` is at most 1200px wide, with 16px, 32px and 56px gutters. Use a 4px spacing scale. Keep rows compact and leave larger gaps between sections.
+- Flat, one-pixel borders separate panels. Dot fields belong behind the illustration and team score. Dashed rails divide longer guides. Avoid decorative shadows, glass effects and flashing price indicators.
+- At narrow widths, stack secondary controls and put the primary action within reach. Tables keep the rank, name and current value visible. Long commands scroll inside their own focusable line and copy in full.
 
-## 4. Space and layout
+## Product surfaces
 
-- 4px base. Content max 1200px with 16px to 48px gutters (`px-4 sm:px-6 lg:px-12`).
-- Rhythm, not uniformity: tight inside a row (4 to 12px), medium around controls (16 to 24px), generous between sections (80 to 96px).
-- Sections are separated by the **signal rail** (`.signal-rail`): a dashed 1px line, the interrupted-signal motif.
-- Asymmetric two-column heroes (`1.1fr / 0.9fr`, `0.8fr / 1.2fr`). Avoid centered stacks.
-- Panels are flat: 1px border on `--surface`, radius `--radius-panel` (12px). No nested panels, no drop shadows on persistent surfaces.
+- **Overview** pairs a setup or team action with site totals, a market and the league. Region previews use the full board total even when the list is shortened.
+- **League** uses stable pixel emblems for each public team. Weekly and monthly standings link to the same matchup selectors and daily or cumulative chart. Spell out the difference between league points and all eligible tokens.
+- **Markets** show the question, scope, trading status and price before details. Keep the live quote, budget, average price, possible payout and downside together. Disable competing actions while an order is pending. Separate open positions, pending results and settled trades.
+- **Profiles** distinguish measured cost, raw token counts, credits and winnings. Explain the evidence source next to the totals. Reserve review details for the owner.
+- **Link previews** use one 1200 × 630 composition. A specific matchup must use the requested public pair. A closed market shows last prices. Never invent example results for a shared link.
 
-## 5. Components (built)
+## Motion and accessibility
 
-- **Button** `ui/button.tsx`: primary, secondary, ghost. 40px target. Accepts `as={Link}`.
-- **Badge** `ui/badge.tsx`: verified, reported, quarantined, won, neutral. Always contains a word. Quarantined is the one place ember appears outside the honesty strip.
-- **CommandLine** `ui/command-line.tsx`: `$ command [copy]`. Inline copy feedback, no toast. `prompt={null}` drops the sigil for text that is not a command, such as an invite link.
-- **SiteHeader / SiteFooter / ThemeToggle** `site/*`: sticky translucent bar, primary nav with the left-growing underline, which stays on the section you are in (`aria-current`, set in `site/nav-links.tsx`). From 1024px the nav sits in the bar; below that it takes a second row under the bar. The theme toggle is a 40px outlined icon button that shows the mode you are in: moon for dark, sun for light.
-- **Icons** `ui/icons.tsx`: GitHub, sun, moon. Inline SVG that takes the text color. Every "Sign in with GitHub" button carries the GitHub mark. `theme-light:` is the Tailwind variant for a utility that applies only in the light theme.
-- **CostSparkline**, **UsagePanel** `usage/*`: thirty days of burn as server-rendered bars, then totals by agent and by model. No client JavaScript.
-- **BoardTable**, **RegionTabs**, **BoardSwitches** `leaderboard/*`: the one leaderboard row anatomy (rank, avatar + handle, trust badge, value, places gained) and the link-only region tabs and season/metric switches. Every board renders through them, including the landing preview, so two boards can never disagree about a rank.
-- **ModelBurnChart** `landing/*`: the hero chart. A running total of Usage tokens for the five most-burned models over the current month Season, as stepped lines inside the two open corners. The leader takes the yellow and the ember at its tip; the other lines are gray. Each line ends in a label with the total and the model name, so the labels are the ranking and there is no legend. Pointing at a day, or the arrow keys, moves the labels to the totals up to that day. It has no panel. It is not a Market, so it never uses the name Model Race.
-- **StatsStrip**, **Steps** `landing/*`: four site numbers below the hero; the three steps as ledger rows (numeral, name, what happens), not cards. **MarketPreview** keeps the compact Market anatomy for Market contexts. **RegionBoards** `landing/*` is the same tab strip over real data.
-- **Share cards** `app/og-card.tsx` with `lib/share-cards.ts`: one 1200x630 composition for every card. Mark and wordmark top left, a mono eyebrow, a headline in the pixel face with at most one word in primary, an optional panel of rows on the right, one quiet line at the bottom. A route maps its data to a `ShareCard` and never lays out pixels. Cyan is reserved for prices there too, and the ember dot only appears next to numbers that move.
-- **LogoMark / Wordmark / Logo** `brand/logo.tsx`.
+The short entrance uses `.rise` with 70ms staggered steps. Model history reveals from left to right with a clipped transform. Keep subsequent motion for focus, selection and feedback. Respect reduced motion. Provide a visible focus ring, skip link, semantic headings, at least 40px control targets and keyboard access to each chart. Test both themes from 320px through desktop.
 
-## 6. Motion
+## Voice
 
-- Curve: `--ease-out-expo` `cubic-bezier(0.16, 1, 0.3, 1)`. Exits faster than entrances.
-- Page load: `.rise` (0.5rem up, 420ms) staggered by `--i` at 70ms steps. One orchestrated entrance, then quiet.
-- The hero chart draws one day per step, left to right (`.tape-wipe`, 45ms a day, 900ms at most). Its markers and labels arrive when the wipe ends. This is part of the same entrance.
-- The theme icon turns and fades in 200ms when the mode changes.
-- The ember dot pulses opacity only. Nav underline scales in from the left in 180ms.
-- Transform and opacity only. `prefers-reduced-motion` collapses everything to instant.
-
-## 7. Voice
-
-Short, human, direct. Sentences over slogans. Numbers over adjectives. No exclamation marks, no em dashes, no "unlock", "supercharge", "seamless". Say what happens: "One command binds your machine." Be honest about limits: "Verified means signed and plausible. Not proof."
-
-## 8. Accessibility
-
-WCAG 2.2 AA contrast, visible focus ring from `--ring`, 40px targets, skip link, semantic lists for markets and boards, `aria-label` on the mark, no color-only state.
+Use short, direct sentences and specific numbers. Label time windows in UTC. State what a trade costs, when it closes and what happens on a void. Use “Checked” for the internal verified tier. A provider report is independent. A local runtime record can be edited. Describe each status accurately and avoid promises of tamper-proof scoring.

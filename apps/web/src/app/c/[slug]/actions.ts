@@ -1,7 +1,7 @@
 "use server";
 
 import { and, eq, ne } from "drizzle-orm";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { auth } from "@/auth";
 import { db } from "@/db";
 import { communities, memberships } from "@/db/schema";
@@ -71,5 +71,6 @@ export async function removeMember(formData: FormData) {
       ),
     );
 
+  updateTag("leaderboard");
   revalidatePath(`/c/${community.slug}`);
 }

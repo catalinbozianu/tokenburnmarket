@@ -22,14 +22,16 @@ interface TradeBody {
   credits?: unknown;
   shares?: unknown;
   confirm?: unknown;
+  /** Send the original quote's averagePrice to guard the time spent deciding. */
+  previewAveragePrice?: unknown;
 }
 
 const bad = (error: string) => Response.json({ error }, { status: 400 });
 
 /** A positive finite amount, or null. Strings are accepted because agents send them. */
 function amount(value: unknown): number | null {
-  if (value === undefined || value === null || value === "") return null;
-  const parsed = typeof value === "number" ? value : Number(String(value).trim());
+  if (typeof value !== "number" && typeof value !== "string") return null;
+  const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
@@ -44,6 +46,7 @@ export async function POST(request: Request) {
   } catch {
     return bad("expected a JSON body");
   }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return bad("expected a JSON object");
 
   const marketId = typeof body.marketId === "string" ? body.marketId.trim() : "";
   const outcomeId = typeof body.outcomeId === "string" ? body.outcomeId.trim() : "";
@@ -54,6 +57,7 @@ export async function POST(request: Request) {
 
   const credits = amount(body.credits);
   const shares = amount(body.shares);
+  if (body.credits != null && credits === null) return bad("credits must be a positive number");
   if (credits === null && shares === null) return bad("give credits or shares");
 
   const intent: TradeIntent = { outcomeId, side };
@@ -100,16 +104,22 @@ export async function POST(request: Request) {
     );
   }
 
+  const currentPrice = quote.plan.quote.averagePrice;
+  const preview =
+    body.previewAveragePrice === undefined ? currentPrice : amount(body.previewAveragePrice);
+  if (preview === null || preview > 1) {
+    return bad("previewAveragePrice must be greater than 0 and at most 1");
+  }
+  // Protect both the original quote and the fresh quote made during this
+  // request. A more generous client price cannot weaken the existing guard.
+  const previewAveragePrice =
+    side === "buy" ? Math.min(preview, currentPrice) : Math.max(preview, currentPrice);
   const result = await executeTrade(caller.builderId, marketId, {
     outcomeId,
     side,
     shares: quote.shares,
-    /*
-      The quote above is what the caller was just shown, so it is what the
-      writer checks the book against: a Market that moved against them between
-      the two calls comes back as `price_moved` rather than filling quietly.
-    */
-    previewAveragePrice: quote.plan.quote.averagePrice,
+    maxCredits: intent.credits,
+    previewAveragePrice,
     acceptSlippage: false,
   });
 

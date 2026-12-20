@@ -226,6 +226,7 @@ describe.skipIf(!connected)("leaderboard ranking against SQL", () => {
       trade(two, voided, "buy", 40, "2019-03-05T12:00:00.000Z"),
       trade(one, nextWeek, "buy", 20, "2019-03-06T12:00:00.000Z"),
       trade(three, open, "buy", 70, "2019-03-06T12:00:00.000Z"),
+      trade(ids.get(`${PREFIX}four`)!, won, "buy", 10, "2019-03-05T12:00:00.000Z"),
     ]);
     const inWeek = new Date("2019-03-07T00:10:00.000Z");
     await db.insert(creditLedger).values([
@@ -255,5 +256,11 @@ describe.skipIf(!connected)("leaderboard ranking against SQL", () => {
     expect(byHandle.get(`${PREFIX}two`)?.creditsWon).toBe(0);
     // A stake on a market still open counts for nothing yet.
     expect(byHandle.get(`${PREFIX}three`)?.creditsWon).toBe(0);
+    // A trade alone is activity for credits only.
+    expect(byHandle.get(`${PREFIX}four`)?.creditsWon).toBe(-10);
+    for (const metric of ["cost", "tokens"] as const) {
+      const burners = await boardEntries({ kind: "countries", countries: [FIXTURE_COUNTRY] }, WEEK, metric, 100);
+      expect(burners.map((entry) => entry.handle)).not.toContain(`${PREFIX}four`);
+    }
   });
 });

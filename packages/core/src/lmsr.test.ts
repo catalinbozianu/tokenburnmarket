@@ -83,6 +83,19 @@ describe("lmsrPrices", () => {
 });
 
 describe("lmsrCostToBuy and lmsrProceedsOfSell", () => {
+  it("charges at least one credit tick even when the price underflows to zero", () => {
+    const pinned = [100_000, 0];
+    expect(lmsrCostToBuy(pinned, 50, 1, 0)).toBe(0);
+    expect(lmsrCostToBuy(pinned, 50, 1, 1000)).toBe(0.0001);
+    expect(lmsrSharesForCredits(pinned, 50, 1, "buy", 0.00001, 100_000)).toBe(0);
+  });
+
+  it("never charges more than the payout for a high-priced share", () => {
+    const pinned = [100_000, 0];
+    expect(lmsrCostToBuy(pinned, 50, 0, 0.0001)).toBe(0.0001);
+    expect(lmsrSharesForCredits(pinned, 50, 0, "buy", 0.1, 100_000)).toBe(0.1);
+  });
+
   const trade = market.chain(({ shares, b }) =>
     fc.record({
       shares: fc.constant(shares),
@@ -196,6 +209,10 @@ describe("lmsrSharesForCredits", () => {
     const shares = lmsrSharesForCredits(book, b, 1, "sell", 1_000_000, 4);
     expect(shares).toBeLessThanOrEqual(4);
     expect(lmsrProceedsOfSell(book, b, 1, shares)).toBeLessThanOrEqual(1_000_000);
+  });
+
+  it("can close all four decimal places of a position, including the last tick", () => {
+    expect(lmsrSharesForCredits([0.0003, 0], b, 0, "sell", 1, 0.0003)).toBe(0.0003);
   });
 
   it("buys nothing for nothing", () => {

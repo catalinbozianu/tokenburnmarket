@@ -8,9 +8,11 @@
 // All amounts in and out are Credits. Costs are rounded up and proceeds down to
 // Credit precision so a buy followed by an immediate sell can never profit.
 
-import { CREDIT_DECIMALS, roundCreditsDown, roundCreditsUp } from "./mint";
+import { CREDIT_DECIMALS, roundCredits, roundCreditsDown, roundCreditsUp } from "./mint";
 
 export { CREDIT_DECIMALS };
+
+const SHARE_SCALE = 10 ** CREDIT_DECIMALS;
 
 /** Liquidity parameter from scope size (ADR 0002): `b = 20 + 5 * members`. */
 export function lmsrLiquidityForMembers(members: number): number {
@@ -123,7 +125,7 @@ function assertShareCount(amount: number): number {
 
 /**
  * Credits charged to buy `amount` shares of `outcome`: `C(q + amount) - C(q)`,
- * rounded up. Always strictly between `amount * price` and `amount` Credits.
+ * rounded up to Credit precision.
  */
 export function lmsrCostToBuy(
   shares: readonly number[],
@@ -136,7 +138,12 @@ export function lmsrCostToBuy(
   if (assertShareCount(amount) === 0) return 0;
   const after = shares.slice();
   after[outcome] += amount;
-  return roundCreditsUp(lmsrCost(after, b) - lmsrCost(shares, b));
+  // Subtracting nearly equal costs can produce zero or overshoot the payout
+  // by a rounding tick. An executable order costs at least one tick and at
+  // most the number of shares it buys.
+  const cost = roundCreditsUp(lmsrCost(after, b) - lmsrCost(shares, b));
+  if (cost > amount && roundCredits(amount) === amount) return amount;
+  return Math.max(1 / SHARE_SCALE, cost);
 }
 
 /**
@@ -308,18 +315,16 @@ export function lmsrSharesForCredits(
       ? lmsrCostToBuy(shares, b, outcome, amount)
       : lmsrProceedsOfSell(shares, b, outcome, amount);
 
-  // Spending the whole budget is impossible past the ceiling, so stop there.
-  if (priced(ceiling) <= credits) return roundCreditsDown(ceiling);
-
+  // Search whole share ticks. Flooring a floating-point result can strand
+  // one tick of a position, e.g. 0.0003 * 10_000 is just short of 3.
   let low = 0;
-  let high = ceiling;
-  // 60 halvings take the interval below Credit precision for any realistic book.
-  for (let i = 0; i < 60; i += 1) {
-    const mid = (low + high) / 2;
-    if (priced(mid) <= credits) low = mid;
-    else high = mid;
+  let high = Math.round(ceiling * SHARE_SCALE);
+  if (!Number.isSafeInteger(high)) throw new RangeError("share limit exceeds ledger precision");
+  if (high / SHARE_SCALE > ceiling) high--;
+  while (low < high) {
+    const mid = low + Math.ceil((high - low) / 2);
+    if (priced(mid / SHARE_SCALE) <= credits) low = mid;
+    else high = mid - 1;
   }
-  const answer = roundCreditsDown(low);
-  // Rounding down can only ever cost less, never more, but check rather than assume.
-  return priced(answer) <= credits ? answer : roundCreditsDown(low - 10 ** -CREDIT_DECIMALS);
+  return low / SHARE_SCALE;
 }

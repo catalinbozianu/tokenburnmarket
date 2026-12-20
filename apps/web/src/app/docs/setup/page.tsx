@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SYNC_SLOT_TIMES } from "@tokenburnmarket/core";
+import { Glyph } from "@/components/ui/glyph";
 import { AgentSetup } from "@/components/setup/agent-setup";
 import { ManualSetup } from "@/components/setup/manual-setup";
 import { CommandLine } from "@/components/ui/command-line";
@@ -23,19 +24,16 @@ args = ["-y", "tokenburnmarket", "mcp"]`;
 export default function DocsSetupPage() {
   return (
     <article>
-      <p className="type-label">docs / setup</p>
+      <p className="eyebrow"><Glyph name="computer" size={16} />Setup</p>
       <h1 className="type-title mt-3">Connect a computer.</h1>
-      <p className="mt-4 text-[1.05rem] text-muted">
-        Set up each computer once. Signing in to the website does not connect it.
-        Run the setup on the computer whose usage you want to track.
+      <p className="page-intro mt-4">
+        Run setup once on each machine where you code. Use collector 0.6.0 or later.
+        New scores need matching T3 Code runtime evidence or a provider report.
       </p>
-      <p className="mt-4 text-[1.05rem] text-muted">
-        Collector 0.6.0 and later can score completed T3 Code usage for Codex, Claude and
-        Antigravity, or usage matched to a dedicated provider report. File totals alone
-        earn no new score.{" "}
-        <Link href="/docs/verification" className="text-primary-text hover:underline">
-          Check what counts
-        </Link>
+      <p className="mt-3 text-sm text-muted">
+        Supported T3 Code agents include Codex, Claude and{" "}
+        <a className="inline-link" href="#antigravity">Antigravity (agy)</a>.
+        {" "}<Link href="/docs/verification" className="inline-link">Check what counts</Link>
       </p>
       <div className="mt-5 flex flex-wrap gap-x-6 gap-y-2 text-sm text-primary-text">
         <a href="#manual" className="hover:underline">New computer: manual setup</a>
@@ -75,7 +73,7 @@ export default function DocsSetupPage() {
           if asked. The code lasts ten minutes. The private key stays on this computer.
         </p>
         <p className="mt-3 text-[0.95rem] text-muted">
-          Connection checks the last seven UTC days on a new computer. Wait for the first upload
+          Connection checks today and the previous six UTC days. Wait for the first upload
           to finish before continuing. If the upload fails, run{" "}
           <span className="type-data">tokenburnmarket sync</span>.
         </p>
@@ -92,14 +90,14 @@ export default function DocsSetupPage() {
           On macOS, the install output shows the log path for checking sync errors.
         </p>
         <p className="mt-3 text-[0.95rem] text-muted">
-          If this computer has no eligible history, &quot;Synced to&quot; may show &quot;never&quot;.
-          Check <span className="type-data">tokenburnmarket sync --dry-run</span> for runtime
-          records. You can stay connected while waiting for eligible usage.
+          If this computer has no eligible history, &quot;Synced to&quot; and &quot;Last sync&quot; may show &quot;never&quot;.
+          Run <span className="type-data">tokenburnmarket sync --dry-run</span> to see local estimates and the number of runtime records.
+          A connected service can keep running while you wait for a qualifying turn.
         </p>
         <p className="mt-3 text-[0.95rem] text-muted">
           Reconnecting a machine keeps its device. If you connected one machine more than once
           before, mark those devices as the same machine in{" "}
-          <Link href="/settings" className="text-primary-text hover:underline">
+          <Link href="/settings" className="inline-link">
             settings
           </Link>
           . Each day then counts once for that machine.
@@ -149,7 +147,7 @@ export default function DocsSetupPage() {
 
         <h3 className="type-label mt-8">sync and check</h3>
         <p className="mt-3 text-[0.95rem] text-muted">
-          Resync eligible days once, then let the daemon keep them current.{" "}
+          Retry the seven-day evidence window, then let the daemon keep it current.{" "}
           <span className="type-data">status</span> shows the version and says when a newer one
           is available.
         </p>
@@ -159,17 +157,18 @@ export default function DocsSetupPage() {
         </div>
         <p className="mt-3 text-[0.95rem] text-muted">
           If sync says &quot;Not connected&quot;, complete{" "}
-          <a href="#manual" className="text-primary-text hover:underline">the connection steps above</a>
+          <a href="#manual" className="inline-link">the connection steps above</a>
           {" "}first, then retry. Restart agent sessions that use MCP after updating.
         </p>
         <h3 className="type-label mt-8">fix your history</h3>
         <p className="mt-3 text-[0.95rem] text-muted">
-          If your numbers look low, run <span className="type-data">tokenburnmarket sync --all</span>{" "}
-          again on every computer you use.
+          Run <span className="type-data">tokenburnmarket sync --all --dry-run</span> on each computer to
+          look for local estimates and runtime records. Only a sync tells you what counted.
+          Earlier scores keep their original values.
         </p>
         <p className="mt-3 text-[0.95rem] text-muted">
           If you connected one machine more than once, open{" "}
-          <Link href="/settings" className="text-primary-text hover:underline">
+          <Link href="/settings" className="inline-link">
             settings
           </Link>{" "}
           and set its devices to the same machine.
@@ -178,7 +177,30 @@ export default function DocsSetupPage() {
 
       <div className="signal-rail my-10" aria-hidden />
 
-      <h2 className="type-heading">Optional: add MCP to your agent</h2>
+      <section id="antigravity">
+        <h2 className="type-heading">Checking Antigravity (agy)</h2>
+        <p className="mt-3 text-muted">
+          T3 Code can keep Antigravity conversations in a separate profile. The collector looks there
+          as well as in the usual Antigravity folders. It uses ccusage 20.1.4 by default.
+          On a connected device, finish a turn and check the local estimate without uploading.
+        </p>
+        <div className="mt-4 max-w-[38rem]"><CommandLine command="tokenburnmarket sync --dry-run" /></div>
+        <p className="mt-4 text-muted">
+          If local usage is missing, check the account running the service. A custom T3 Code home
+          needs <span className="type-data">T3CODE_HOME</span> in that environment.
+          Setting <span className="type-data">ANTIGRAVITY_DATA_DIR</span> overrides automatic discovery,
+          including T3 profiles. Remove a stale override or point it to your actual data folder.
+        </p>
+        <p className="mt-3 text-muted">
+          If local tokens appear but your score is lower, each completed T3 turn must match its individual responses.
+          Partial turns and unmatched standalone logs earn no score.
+          The server applies standard model prices to the matching subset.
+        </p>
+      </section>
+
+      <div className="signal-rail my-10" aria-hidden />
+
+      <h2 className="type-heading">Add MCP to your agent (optional)</h2>
       <p className="mt-3 text-[0.95rem] text-muted">
         Add the MCP server to Claude Code or Codex for the tools below. While the agent session is
         running, MCP syncs on the same schedule as the daemon: {SYNC_SLOT_TIMES}.
@@ -231,7 +253,7 @@ export default function DocsSetupPage() {
         <span className="type-data">confirm: true</span>. Called without it, it prices the trade
         against the live book, writes nothing, and returns the cost, the average price and where
         the price would land. See{" "}
-        <Link href="/docs/markets" className="text-primary-text hover:underline">
+        <Link href="/docs/markets" className="inline-link">
           markets
         </Link>{" "}
         for what happens when the price moves between the quote and the fill.
@@ -239,7 +261,7 @@ export default function DocsSetupPage() {
       <p className="mt-3 text-[0.95rem] text-muted">
         A new device can only quote. To let your agent place bets, tick the box when you approve
         the device, or allow bets for it in{" "}
-        <Link href="/settings" className="text-primary-text hover:underline">
+        <Link href="/settings" className="inline-link">
           settings
         </Link>
         .
@@ -250,14 +272,14 @@ export default function DocsSetupPage() {
       <h2 className="type-heading">Sync and service reference</h2>
       <p className="mt-3 text-[0.95rem] text-muted">
         Setup is complete once this computer is connected and its background service is running.
-        Use these commands when you need to inspect or sync usage manually. A sync uploads changed
-        daily totals, model names, estimates, per-turn counters and hashed identifiers.
-        Prompts, paths and raw session IDs stay local.
+        Use these commands when you need to inspect or sync usage manually. The collector sends usage dates,
+        model and agent names, local estimates, token totals, per-turn counters and hashed identifiers.
+        Your prompts, paths and raw session IDs stay local.
       </p>
-      <dl className="mt-4 grid max-w-[38rem] gap-5 text-[0.95rem] text-muted">
+      <dl className="mt-4 grid max-w-[38rem] grid-cols-1 gap-5 text-[0.95rem] text-muted">
         <div>
           <dt><CommandLine command="tokenburnmarket sync" /></dt>
-          <dd className="mt-2">The days since the last sync.</dd>
+          <dd className="mt-2">Checks recent days for changes within the evidence window.</dd>
         </div>
         <div>
           <dt><CommandLine command="tokenburnmarket sync --since 7" /></dt>
@@ -266,12 +288,12 @@ export default function DocsSetupPage() {
         <div>
           <dt><CommandLine command="tokenburnmarket sync --all" /></dt>
           <dd className="mt-2">
-            Retries today and the previous six UTC days. Earlier scores stay in place.
+            Retries all seven eligible UTC days. Older local history cannot add new scores.
           </dd>
         </div>
         <div>
           <dt><CommandLine command="tokenburnmarket sync --dry-run" /></dt>
-          <dd className="mt-2">Shows local estimates and runtime coverage without uploading. The server prices eligible usage.</dd>
+          <dd className="mt-2">Shows local estimates and the runtime record count without uploading. Only a sync confirms what counted.</dd>
         </div>
         <div>
           <dt><CommandLine command="tokenburnmarket sync --quiet" /></dt>

@@ -1,359 +1,137 @@
 import type { Metadata } from "next";
+import { cache } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { auth, currentBuilder } from "@/auth";
-import { OutcomeRow } from "@/components/markets/outcome-rows";
-import { PriceChart } from "@/components/markets/price-chart";
+import { currentBuilder } from "@/auth";
+import { marketAudience } from "@/components/markets/market-card";
 import { ResolutionPanel } from "@/components/markets/resolution-panel";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { GitHubIcon } from "@/components/ui/icons";
+import { Avatar } from "@/components/ui/avatar";
+import { Glyph } from "@/components/ui/glyph";
+import { ShareLink } from "@/components/ui/share-link";
 import { isMember } from "@/lib/community-queries";
-import { formatCredits, formatDelta } from "@/lib/credits";
-import {
-  betsFor,
-  marketById,
-  positionsIn,
-  priceHistory,
-  recentTrades,
-  type MarketDetail,
-} from "@/lib/market-queries";
-import {
-  displayStatus,
-  formatClosesIn,
-  formatPriceCents,
-  formatResolvesAt,
-  isTradable,
-  marketRulesText,
-  scopeLabel,
-  statusLabel,
-} from "@/lib/markets";
-import { TradeForm } from "./trade-form";
-
-/*
-  One Market: what it asks, what the outcomes cost, what the viewer holds, and
-  every fill so far. Trading is the only client component on the page; the
-  prices, the chart and the tape are all rendered on the server.
-*/
+import { formatCredits } from "@/lib/credits";
+import { betsFor, marketById, positionsIn, PRICE_HISTORY_LIMIT, TRADE_PAGE_SIZE, type TradeRow } from "@/lib/market-queries";
+import { displayStatus, formatClosesIn, formatPriceCents, formatResolvesAt, isTradable, marketRulesText } from "@/lib/markets";
+import { priceSamples } from "@/lib/price-history";
+import { participantLimit } from "@/lib/trade";
+import { tradeAmount } from "@/lib/trade-allocation";
+import { MarketBook } from "./market-book";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const loadMarket = cache((id: string) => UUID.test(id) ? marketById(id, PRICE_HISTORY_LIMIT) : null);
 
 export async function generateMetadata({ params }: PageProps<"/m/[id]">): Promise<Metadata> {
-  const { id } = await params;
-  const market = UUID.test(id) ? await marketById(id) : null;
+  const market = await loadMarket((await params).id);
   if (!market) return { title: "Not found" };
-
   const title = market.question;
   const description = marketRulesText(market.params, market.resolvesAt);
   const path = `/m/${market.id}`;
-
   return {
-    title,
-    description,
+    title, description,
     alternates: { canonical: path },
+    robots: market.unlisted ? { index: false, follow: false } : undefined,
     openGraph: { type: "website", url: path, title, description },
     twitter: { card: "summary_large_image", title, description },
   };
 }
 
-const stamp = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "UTC",
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-
-/** The name of the audience, when there is one to name. Global markets have none. */
-function whereLine(market: MarketDetail): string | null {
-  if (market.scope === "community") return market.communityName;
-  if (market.scope === "country") return market.country;
-  return null;
-}
-
-export default async function MarketPage({ params }: PageProps<"/m/[id]">) {
+export default async function MarketPage({ params, searchParams }: PageProps<"/m/[id]">) {
   const { id } = await params;
-  if (!UUID.test(id)) notFound();
-  const market = await marketById(id);
+  const [market, builder, query] = await Promise.all([loadMarket(id), currentBuilder(), searchParams]);
   if (!market) notFound();
-
-  const session = await auth();
-  const viewerId = session?.user?.id ?? null;
-
-  const [history, tape, holdings, builder, bets, member] = await Promise.all([
-    priceHistory(market.id),
-    recentTrades(market.id),
-    viewerId ? positionsIn(market.id, viewerId) : Promise.resolve([]),
-    viewerId ? currentBuilder() : Promise.resolve(null),
-    viewerId ? betsFor(viewerId, { marketId: market.id, limit: 1 }) : Promise.resolve([]),
-    // A Community Market is traded by its members only; everyone else can read it.
-    viewerId && market.scope === "community" && market.communityId
-      ? isMember(market.communityId, viewerId)
-      : Promise.resolve(true),
+  const now = new Date();
+  const status = displayStatus(market.status, market.closesAt, now);
+  const tradable = isTradable(market.status, market.closesAt, now) && market.opensAt <= now;
+  const settled = status === "resolved" || status === "voided";
+  const [holdings, bets, canBuy] = await Promise.all([
+    builder && !settled ? positionsIn(market.id, builder.id) : [],
+    builder ? betsFor(builder.id, { marketId: market.id, limit: 1, now }) : [],
+    builder && market.scope === "community" && market.communityId ? isMember(market.communityId, builder.id) : true,
   ]);
-  const bet = bets[0] ?? null;
-
-  const held = Object.fromEntries(holdings.map((row) => [row.outcomeId, row.shares]));
+  const restriction = !canBuy ? "membership" : builder ? participantLimit(market.params, builder.id) : null;
   const labels = new Map(market.outcomes.map((outcome) => [outcome.id, outcome.label]));
-  const priced = new Map(market.outcomes.map((outcome) => [outcome.id, outcome.price]));
-  const tradable = isTradable(market.status, market.closesAt);
-  const settled = market.status === "resolved" || market.status === "voided";
-  const where = whereLine(market);
-
+  const requested = market.outcomes.findIndex(({ id }) => id === query.outcome);
+  const preferred = market.winningOutcomeId ?? holdings[0]?.outcomeId;
+  const current = market.outcomes.findIndex(({ id }) => id === preferred);
+  const own = restriction && typeof restriction === "object" ? restriction.onlyOutcome : 0;
+  const initial = requested >= 0 ? requested : current >= 0 ? current : own;
+  const rules = (
+    <section className="panel p-5 sm:p-6">
+      <h2 className="flex items-center gap-2 font-semibold"><Glyph name="book" className="text-primary" />Market rules</h2>
+      <p className="mt-3 text-sm wrap-anywhere text-muted">{marketRulesText(market.params, market.resolvesAt)}</p>
+      <dl className="mt-4 space-y-2 border-t border-border pt-4 text-[.8rem]">
+        {[
+          ["Trading closes", formatResolvesAt(market.closesAt)],
+          ["Settlement due", formatResolvesAt(market.resolvesAt)],
+          ["Liquidity (b)", formatCredits(market.b)],
+        ].map(([label, value]) => (
+          <div className="flex flex-wrap justify-between gap-x-3" key={label}>
+            <dt className="text-muted">{label}</dt><dd className="type-data">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <Link href="/docs/markets" className="mt-4 inline-flex items-center gap-1.5 text-sm text-primary-text hover:underline">Pricing and refunds<Glyph name="arrow" size={15} /></Link>
+    </section>
+  );
   return (
-    <section className="mx-auto max-w-[1200px] px-4 pb-24 pt-14 sm:px-6 lg:px-12">
-      <header className="rise">
-        <p className="type-label flex flex-wrap items-center gap-2">
-          <span>{scopeLabel(market.scope)}</span>
-          {where ? (
-            <>
-              <span aria-hidden className="text-subtle">
-                ·
-              </span>
-              {market.communitySlug ? (
-                <Link href={`/c/${market.communitySlug}`} className="hover:text-primary-text">
-                  {where}
-                </Link>
-              ) : (
-                <span>{where}</span>
-              )}
-            </>
-          ) : null}
-          {tradable ? null : (
-            <Badge tone="neutral">{statusLabel(displayStatus(market.status, market.closesAt))}</Badge>
-          )}
-        </p>
-        <h1 className="type-title mt-3 max-w-[26ch]">{market.question}</h1>
-        <p className="mt-3 max-w-[62ch] text-[0.95rem] text-muted">
-          {marketRulesText(market.params, market.resolvesAt)}
-        </p>
-        <p className="type-data mt-2 text-[0.8rem] text-subtle tabular-nums">
-          {tradable ? formatClosesIn(market.closesAt) : `closed ${stamp.format(market.closesAt)} UTC`}
-          {" · settles "}
-          {formatResolvesAt(market.resolvesAt)}
-          {" · liquidity b="}
-          {formatCredits(market.b)}
-        </p>
+    <div className="shell page">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link href="/markets" className="eyebrow hover:underline"><Glyph name="back" size={16} />Markets</Link>
+        <ShareLink path={`/m/${market.id}`} />
+      </div>
+      <header className="mt-5 mb-7">
+        <h1 className="max-w-[35ch] text-[clamp(1.7rem,3.8vw,2.85rem)] leading-[1.13] font-semibold tracking-[-.045em] wrap-anywhere">{market.question}</h1>
+        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-muted">
+          <span className="inline-flex min-w-0 items-center gap-2">
+            <Glyph name={market.communitySlug ? "users" : "globe"} size={16} className="shrink-0" />
+            {market.communitySlug ? <Link className="truncate hover:text-primary-text" href={`/c/${market.communitySlug}`}>{marketAudience(market)}</Link> : marketAudience(market)}
+          </span>
+          <span className="inline-flex items-center gap-2"><Glyph name="clock" size={16} />
+            {tradable ? formatClosesIn(market.closesAt, now) : status === "closed" ? "Settling" : status === "open" ? "Upcoming" : status}
+          </span>
+          <span>{market.traders} {market.traders === 1 ? "trader" : "traders"}</span>
+          {!settled && <span>{formatCredits(market.creditsInPlay)} cr in play</span>}
+        </div>
       </header>
 
-      <div className="signal-rail my-10" aria-hidden />
+      {!tradable && <div className="mb-6">
+        <ResolutionPanel status={market.status} closesAt={market.closesAt} resolvesAt={market.resolvesAt}
+          winnerLabel={market.winningOutcomeId ? labels.get(market.winningOutcomeId) ?? null : null}
+          note={market.resolutionNote} holdUntil={market.holdUntil} bet={bets[0] ?? null} now={now} />
+      </div>}
+      <MarketBook key={`${market.id}/${query.outcome ?? ""}`} marketId={market.id} b={market.b} outcomes={market.outcomes}
+        initial={initial} samples={priceSamples(market.outcomes, market.b, market.tape)} hasTrades={market.tape.length > 0}
+        winner={market.winningOutcomeId} holdings={holdings} balance={builder?.creditBalance ?? null}
+        viewerId={builder?.id ?? null} restriction={restriction} communitySlug={market.communitySlug} tradable={tradable} rules={rules}
+        activity={<TradeTape trades={market.tape.slice(0, TRADE_PAGE_SIZE)} labels={labels} />} />
+    </div>
+  );
+}
 
-      <div className="grid min-w-0 gap-8 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)] lg:gap-12">
-        <div className="min-w-0">
-          <ResolutionPanel
-            status={market.status}
-            closesAt={market.closesAt}
-            resolvesAt={market.resolvesAt}
-            winnerLabel={market.winningOutcomeId ? (labels.get(market.winningOutcomeId) ?? null) : null}
-            note={market.resolutionNote}
-            holdUntil={market.holdUntil}
-            bet={bet}
-          />
+const stamp = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-          <section className="mt-8 rounded-(--radius-panel) border border-border bg-surface px-5 py-4 first:mt-0 sm:px-6">
-            <h2 className="type-label">outcomes</h2>
-            <ol className="mt-2 divide-y divide-border-faint">
-              {market.outcomes.map((outcome) => (
-                <OutcomeRow
-                  key={outcome.id}
-                  outcome={outcome}
-                  held={held[outcome.id]}
-                  won={market.status === "resolved" && outcome.id === market.winningOutcomeId}
-                />
-              ))}
-            </ol>
-          </section>
-
-          <section className="mt-8 rounded-(--radius-panel) border border-border bg-surface px-5 py-5 sm:px-6">
-            <h2 className="type-label">price history</h2>
-            <div className="mt-4">
-              <PriceChart history={history} outcomes={market.outcomes} />
-            </div>
-          </section>
-
-          <section className="mt-8">
-            <h2 className="type-label">trades</h2>
-            {tape.length === 0 ? (
-              <p className="mt-4 text-[0.95rem] text-muted">
-                Nobody has traded this yet. The first buy sets the price.
-              </p>
-            ) : (
-              <>
-                <ol className="mt-4 divide-y divide-border-faint sm:hidden">
-                  {tape.map((trade) => (
-                    <li key={trade.id} className="py-3 first:pt-0">
-                      <div className="flex items-start justify-between gap-3">
-                        <span className="type-data text-[0.72rem] text-muted tabular-nums">
-                          {stamp.format(trade.createdAt)}
-                        </span>
-                        <span className="type-data text-cyber tabular-nums">
-                          {formatPriceCents(trade.priceAfter)}
-                        </span>
-                      </div>
-                      <p className="mt-2 text-[0.85rem]">
-                        <Link href={`/@${trade.handle}`} className="hover:text-primary-text">
-                          {trade.handle}
-                        </Link>
-                        <span className="text-muted">
-                          {trade.side === "buy" ? " bought " : " sold "}
-                          {labels.get(trade.outcomeId) ?? "unknown"}
-                        </span>
-                      </p>
-                      <dl className="mt-2 grid grid-cols-2 gap-4 text-[0.78rem]">
-                        <div>
-                          <dt className="type-label text-[0.7rem] text-subtle">shares</dt>
-                          <dd className="type-data mt-1 tabular-nums">
-                            {formatCredits(trade.shares)}
-                          </dd>
-                        </div>
-                        <div className="text-right">
-                          <dt className="type-label text-[0.7rem] text-subtle">credits</dt>
-                          <dd className="type-data mt-1 tabular-nums">
-                            {formatDelta(trade.side === "buy" ? -trade.credits : trade.credits)}
-                          </dd>
-                        </div>
-                      </dl>
-                    </li>
-                  ))}
-                </ol>
-                <table className="mt-4 hidden w-full border-collapse text-[0.85rem] sm:table">
-                  <thead>
-                    <tr className="type-label text-subtle">
-                      <th className="py-1 text-left font-normal">when</th>
-                      <th className="py-1 text-left font-normal">who</th>
-                      <th className="py-1 text-left font-normal">outcome</th>
-                      <th className="py-1 text-right font-normal">shares</th>
-                      <th className="py-1 text-right font-normal">credits</th>
-                      <th className="py-1 text-right font-normal">price</th>
-                    </tr>
-                  </thead>
-                  <tbody className="type-data">
-                    {tape.map((trade) => (
-                      <tr key={trade.id} className="border-t border-border-faint">
-                        <td className="py-1.5 pr-3 text-muted tabular-nums">
-                          {stamp.format(trade.createdAt)}
-                        </td>
-                        <td className="py-1.5 pr-3">
-                          <Link href={`/@${trade.handle}`} className="hover:text-primary-text">
-                            {trade.handle}
-                          </Link>
-                        </td>
-                        <td className="py-1.5 pr-3 text-muted">
-                          {trade.side === "buy" ? "bought " : "sold "}
-                          {labels.get(trade.outcomeId) ?? "unknown"}
-                        </td>
-                        <td className="py-1.5 pl-3 text-right tabular-nums">
-                          {formatCredits(trade.shares)}
-                        </td>
-                        <td className="py-1.5 pl-3 text-right tabular-nums">
-                          {formatDelta(trade.side === "buy" ? -trade.credits : trade.credits)}
-                        </td>
-                        <td className="py-1.5 pl-3 text-right tabular-nums text-cyber">
-                          {formatPriceCents(trade.priceAfter)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </>
-            )}
-          </section>
-        </div>
-
-        <aside className="min-w-0">
-          <div className="rounded-(--radius-panel) border border-border bg-surface p-6">
-            <h2 className="type-label">{tradable ? "trade" : "trading is closed"}</h2>
-            {!tradable ? (
-              <p className="mt-4 text-[0.95rem] text-muted">
-                {market.status === "resolved" || market.status === "voided"
-                  ? "This market is settled. Nothing more moves here."
-                  : `This market stopped taking trades. Positions settle from Usage at ${stamp.format(
-                      market.resolvesAt,
-                    )} UTC.`}
-              </p>
-            ) : viewerId && builder && !member && holdings.length === 0 ? (
-              <p className="mt-4 text-[0.95rem] text-muted">
-                Members of {market.communityName ?? "this community"} trade this market. Ask one of
-                them for the invite link to join.
-              </p>
-            ) : viewerId && builder ? (
-              <div className="mt-5">
-                <TradeForm
-                  marketId={market.id}
-                  b={market.b}
-                  outcomes={market.outcomes}
-                  held={held}
-                  balance={builder.creditBalance}
-                />
-              </div>
-            ) : (
-              <>
-                <p className="mt-4 text-[0.95rem] text-muted">
-                  Sign in to trade. Credits come from your own usage, so connect a machine first.
+function TradeTape({ trades, labels }: { trades: TradeRow[]; labels: Map<string, string> }) {
+  return (
+    <section className="min-w-0">
+      <h2 className="type-heading mb-4">Recent trades</h2>
+      {!trades.length ? <p className="text-sm text-muted">Nobody has traded this market yet.</p> :
+        <ol className="divide-y divide-border border-y border-border">
+          {trades.map((trade) => (
+            <li key={trade.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3 text-sm">
+              <Avatar handle={trade.handle} size={30} />
+              <div className="min-w-0 flex-1">
+                <p className="wrap-anywhere"><Link href={`/@${trade.handle}`} className="font-medium hover:text-primary-text">@{trade.handle}</Link>
+                  <span className="text-muted">{trade.side === "buy" ? " bought " : " sold "}</span>{labels.get(trade.outcomeId)}
                 </p>
-                <Button as={Link} href={`/signin?next=/m/${market.id}`} className="mt-5">
-                  <GitHubIcon />
-                  Sign in with GitHub
-                </Button>
-              </>
-            )}
-          </div>
-
-          {holdings.length > 0 ? (
-            <div className="mt-6 rounded-(--radius-panel) border border-border bg-surface p-6">
-              <h2 className="type-label">your position</h2>
-              <div className="mt-4 overflow-x-auto">
-                <table className="w-full min-w-[20rem] border-collapse text-[0.85rem]">
-                  <thead>
-                    <tr className="type-label text-subtle">
-                      <th className="py-1 text-left font-normal">outcome</th>
-                      <th className="py-1 text-right font-normal">shares</th>
-                      <th className="py-1 text-right font-normal">cost</th>
-                      <th className="py-1 text-right font-normal">{settled ? "paid" : "value"}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="type-data">
-                    {holdings.map((row) => {
-                      /*
-                        Open: what the shares fetch at the current price, before
-                        impact. Settled: what they actually paid, 1 a share on
-                        the winner, nothing on the rest, cost on a void.
-                      */
-                      const value =
-                        market.status === "resolved"
-                          ? row.outcomeId === market.winningOutcomeId
-                            ? row.shares
-                            : 0
-                          : market.status === "voided"
-                            ? row.costBasis
-                            : row.shares * (priced.get(row.outcomeId) ?? 0);
-                      return (
-                        <tr key={row.outcomeId} className="border-t border-border-faint">
-                          <td className="py-1.5 pr-3">{labels.get(row.outcomeId) ?? "unknown"}</td>
-                          <td className="py-1.5 pl-3 text-right tabular-nums">
-                            {formatCredits(row.shares)}
-                          </td>
-                          <td className="py-1.5 pl-3 text-right tabular-nums">
-                            {formatCredits(row.costBasis)}
-                          </td>
-                          <td className="py-1.5 pl-3 text-right tabular-nums text-cyber">
-                            {formatCredits(value)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                <time dateTime={trade.createdAt} className="text-xs text-subtle">{stamp.format(new Date(trade.createdAt))} UTC · {tradeAmount(trade.shares)} shares</time>
               </div>
-              <p className="mt-4 text-[0.85rem] text-subtle">
-                {market.status === "voided"
-                  ? "Voided. Every share still held was refunded at what it cost."
-                  : settled
-                    ? "Settled. A winning share paid 1 credit, the rest paid nothing."
-                    : "Value is the price right now, before your own sell moves it. A winning share pays 1 credit."}
-              </p>
-            </div>
-          ) : null}
-        </aside>
-      </div>
+              <div className="text-right">
+                <p className="type-data">{tradeAmount(trade.credits)} cr</p>
+                <p className="text-xs text-subtle">{formatPriceCents(trade.priceAfter)} after</p>
+              </div>
+            </li>
+          ))}
+        </ol>}
     </section>
   );
 }

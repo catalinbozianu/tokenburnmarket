@@ -27,7 +27,7 @@ export function NewCommunityForm() {
   const [slugEdited, setSlugEdited] = useState(false);
 
   return (
-    <form action={action} className="mt-8 max-w-[28rem]">
+    <form action={action} className="panel min-w-0 p-5 sm:p-8">
       <label className="block" htmlFor="name">
         <span className="type-label">name</span>
         <input
@@ -53,7 +53,7 @@ export function NewCommunityForm() {
           required
           value={slug}
           maxLength={SLUG_MAX}
-          pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?"
+          pattern={"[a-z0-9]([a-z0-9\\-]*[a-z0-9])?"}
           title="Lowercase letters, digits and hyphens."
           autoComplete="off"
           spellCheck={false}
@@ -64,7 +64,7 @@ export function NewCommunityForm() {
           className={`${field} type-data h-10`}
         />
       </label>
-      <p className="type-data mt-2 text-[0.82rem] text-subtle">/c/{slug || "your-slug"}</p>
+      <p className="type-data mt-2 wrap-anywhere text-[0.82rem] text-subtle">/c/{slug || "your-slug"}</p>
       <FieldError message={state.fieldErrors?.slug} />
 
       <label className="mt-7 block" htmlFor="bio">
@@ -94,7 +94,7 @@ export function NewCommunityForm() {
           <span className="text-[0.92rem]">
             Public
             <span className="block text-[0.85rem] text-subtle">
-              Listed in the directory. Anyone can read the page, joining still needs the link.
+              Listed in the league. Anyone can read the page. Joining takes an invite.
             </span>
           </span>
         </label>
@@ -109,7 +109,7 @@ export function NewCommunityForm() {
           <span className="text-[0.92rem]">
             Unlisted
             <span className="block text-[0.85rem] text-subtle">
-              Not in the directory, not indexed by search engines. Reachable only by URL.
+              Visible by URL only. Excluded from the league and comparisons.
             </span>
           </span>
         </label>

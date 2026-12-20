@@ -5,6 +5,8 @@ import { auth } from "@/auth";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { isAdmin } from "@/lib/admin";
+import { Glyph } from "@/components/ui/glyph";
+import { EmptyState, SectionHead } from "@/components/ui/page";
 import { openSiteMarkets, quarantineQueue } from "@/lib/admin-queries";
 import { REVIEW_NOTE_MAX } from "@/lib/admin-review";
 import { countryByCode } from "@/lib/countries";
@@ -42,9 +44,9 @@ export default async function AdminPage() {
   const heldRows = queue.reduce((sum, group) => sum + group.rows.length, 0);
 
   return (
-    <section className="mx-auto max-w-[1200px] px-4 pb-24 pt-14 sm:px-6 lg:px-12">
-      <p className="type-label">admin</p>
-      <h1 className="type-title mt-3">Quarantine</h1>
+    <section className="shell page">
+      <p className="eyebrow"><Glyph name="verified" />Admin</p>
+      <h1 className="type-title mt-3">Usage review</h1>
       <p className="mt-3 max-w-[52ch] text-[0.95rem] text-muted">
         Usage that failed a check, held out of leaderboards, credits and market resolution until
         someone looks. Approving recounts the day and mints what it is now worth. Credits already
@@ -55,16 +57,16 @@ export default async function AdminPage() {
         {queue.length === 1 ? "builder day" : "builder days"}
       </p>
 
-      <div className="signal-rail my-10" aria-hidden />
+      <hr className="my-8 border-border" />
 
       {queue.length === 0 ? (
-        <p className="text-[0.95rem] text-muted">Nothing is quarantined. The queue is empty.</p>
+        <EmptyState title="No reviews pending" icon="check">New usage flags appear here.</EmptyState>
       ) : (
         <ul className="space-y-6">
           {queue.map((group) => (
             <li
               key={`${group.builderId}|${group.day}`}
-              className="rounded-(--radius-panel) border border-border bg-surface"
+              className="panel wrap-anywhere"
             >
               <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2 border-b border-border-faint px-5 py-4 sm:px-6">
                 <Link href={`/@${group.handle}`} className="type-data text-[0.95rem] hover:text-primary-text">
@@ -130,11 +132,11 @@ export default async function AdminPage() {
                       <input type="hidden" name="provider" value={row.provider} />
                       <input type="hidden" name="model" value={row.model} />
                       <div className="flex flex-wrap items-center gap-3">
-                        <label className="sr-only" htmlFor={`note-${row.deviceId}-${row.provider}-${row.model}`}>
+                        <label className="sr-only" htmlFor={`note-${row.deviceId}-${row.day}-${row.provider}-${row.model}`}>
                           Note for {group.handle} on {row.day}
                         </label>
                         <input
-                          id={`note-${row.deviceId}-${row.provider}-${row.model}`}
+                          id={`note-${row.deviceId}-${row.day}-${row.provider}-${row.model}`}
                           name="note"
                           type="text"
                           maxLength={REVIEW_NOTE_MAX}
@@ -160,12 +162,11 @@ export default async function AdminPage() {
         </ul>
       )}
 
-      <div className="signal-rail my-10" aria-hidden />
+      <hr className="my-8 border-border" />
 
-      <h2 className="type-heading">Global markets</h2>
+      <SectionHead title="Site markets" icon="market" />
       <p className="mt-3 max-w-[52ch] text-[0.95rem] text-muted">
-        Global and country markets have no community behind them, so admins open them. Trading stops
-        at the close; usage is read at the resolve time, a day later, so a late sync still counts.
+        Admins can open global and country model races. The market page lists each deadline in UTC.
       </p>
 
       <div className="mt-6 flex flex-wrap gap-3">
@@ -181,38 +182,21 @@ export default async function AdminPage() {
       {siteMarkets.length === 0 ? (
         <p className="mt-6 text-[0.95rem] text-muted">No global or country market is open.</p>
       ) : (
-        <table className="mt-6 w-full border-collapse text-[0.85rem]">
-          <thead>
-            <tr className="type-label text-subtle">
-              <th className="py-2 text-left font-normal">question</th>
-              <th className="py-2 text-left font-normal">where</th>
-              <th className="py-2 text-right font-normal">closes</th>
-              <th className="py-2 text-right font-normal">resolves</th>
-            </tr>
-          </thead>
-          <tbody className="type-data">
-            {siteMarkets.map((market) => (
-              <tr key={market.id} className="border-t border-border-faint">
-                <td className="py-2 pr-4">
-                  <Link href={`/m/${market.id}`} className="hover:text-primary-text">
-                    {market.question}
-                  </Link>
-                </td>
-                <td className="py-2 pr-4 text-muted">
-                  {market.scope === "global"
-                    ? "world"
-                    : (countryByCode(market.country ?? "")?.name ?? market.country)}
-                </td>
-                <td className="py-2 pl-3 text-right tabular-nums text-muted">
-                  {stamp.format(market.closesAt)} UTC
-                </td>
-                <td className="py-2 pl-3 text-right tabular-nums text-muted">
-                  {stamp.format(market.resolvesAt)} UTC
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <ol className="panel mt-6 divide-y divide-border-faint overflow-hidden">
+          {siteMarkets.map((market) => (
+            <li key={market.id}>
+              <Link href={`/m/${market.id}`} className="grid items-center gap-3 px-4 py-4 hover:bg-surface-raised sm:px-6 lg:grid-cols-[minmax(0,1.5fr)_auto_auto] lg:gap-9">
+                <div>
+                  <p className="font-medium wrap-anywhere">{market.question}</p>
+                  <p className="mt-1 text-sm text-muted">{market.scope === "global"
+                    ? "World" : (countryByCode(market.country ?? "")?.name ?? market.country)}</p>
+                </div>
+                <p className="text-sm text-muted"><span className="type-label mr-3 lg:block">Closes</span>{stamp.format(market.closesAt)} UTC</p>
+                <p className="text-sm text-muted"><span className="type-label mr-3 lg:block">Settles</span>{stamp.format(market.resolvesAt)} UTC</p>
+              </Link>
+            </li>
+          ))}
+        </ol>
       )}
     </section>
   );
