@@ -91,6 +91,9 @@ function memoryStore(): Memory {
     machines,
     keptOut,
     foreignReceiptCalls,
+    async syntheticMatches() {
+      return { blockedDevice: false, fingerprints: new Set<string>() };
+    },
     async foreignReceipts(builderId, deviceId, rows) {
       foreignReceiptCalls.push(rows.length);
       const found: ForeignReceipt[] = [];
@@ -217,6 +220,46 @@ function device(id: string, watermarkDay: string | null = null) {
 }
 
 describe("applySync", () => {
+  it("rejects incompatible evidence before any writes and keeps valid siblings", async () => {
+    const store = memoryStore();
+    const rows = [
+      day({ reasoningTokens: 500 }),
+      day({ provider: "gemini", model: "gemini-test" }),
+      day({ provider: "unknown", model: "test" }),
+      day({ provider: "codex", receipts: [...stream(2), ...stream(2)] }),
+    ];
+    const result = await applySync(store, device(DEVICE_A), payload(DEVICE_A, rows), NOW);
+    expect(result.days.map((row) => row.reasons[0]?.code)).toEqual([
+      "unsupported_reasoning", "unsupported_receipts", "unsupported_receipts", "repeated_receipt",
+    ]);
+    expect(store.watermarks.size + store.usage.size + store.receipts.size + store.builderDays.size).toBe(0);
+    const valid = day({ provider: "gemini", receipts: [], costUsd: 2 });
+    await applySync(store, device(DEVICE_A), payload(DEVICE_A, [...rows, valid]), NOW);
+    expect(store.builderDays.get(`${BUILDER}|${DAY}`)).toMatchObject({ costUsd: 2, trustLevelMin: "reported" });
+    expect(store.receipts.size).toBe(0);
+  });
+
+  it("requires a cent price and two independent allocation patterns on large totals", async () => {
+    const store = memoryStore();
+    const figures = {
+      provider: "codex", inputTokens: 400_003, cachedInputTokens: 599_997, cacheWriteTokens: 0,
+      outputTokens: 59_997, reasoningTokens: 40_003, costUsd: 4.12,
+    };
+    const changes = [
+      {}, { costUsd: 4.120013 }, { inputTokens: 411_111 }, { reasoningTokens: 42_222 },
+      { reasoningTokens: 0 }, { outputTokens: 600, reasoningTokens: 400 },
+      { provider: "cursor" }, { provider: "antigravity" },
+      { provider: "claude", reasoningTokens: 0, inputTokens: 380_003, cacheWriteTokens: 20_000 },
+    ];
+    const rows = changes.map((change, i) => day({ ...figures, ...change, model: String(i) }));
+    const single = await applySync(memoryStore(), device(DEVICE_A), payload(DEVICE_A, [rows[0]!]), NOW);
+    expect(single.days[0]?.trustLevel).toBe("verified");
+    const result = await applySync(store, device(DEVICE_A), payload(DEVICE_A, rows), NOW);
+    expect(result.days.map((row) => row.reasons[0]?.code)).toEqual([
+      "templated_totals", undefined, undefined, undefined, undefined, undefined, undefined, undefined, "templated_totals",
+    ]);
+  });
+
   it("marks a day with a Receipt Stream verified and rolls it up", async () => {
     const store = memoryStore();
     const result = await applySync(store, device(DEVICE_A), payload(DEVICE_A, [day()]), NOW);
@@ -386,10 +429,10 @@ describe("applySync", () => {
   ] as const)("does not infer an old duplicate from an unfingerprinted row when %s differs", async (_, change) => {
     const store = memoryStore();
     const old = "2026-08-01";
-    await applySync(store, device(DEVICE_A), payload(DEVICE_A, [day({ day: old })]), NOW);
-    store.usage.get(`${DEVICE_A}|${old}|claude|claude-opus-5`)!.receiptFingerprint = null;
-    await applySync(store, device(DEVICE_B), payload(DEVICE_B, [day({ day: old, ...change })]), NOW);
-    expect(store.usage.get(`${DEVICE_B}|${old}|claude|claude-opus-5`)?.duplicateOfDeviceId).toBeNull();
+    await applySync(store, device(DEVICE_A), payload(DEVICE_A, [day({ provider: "opencode", day: old })]), NOW);
+    store.usage.get(`${DEVICE_A}|${old}|opencode|claude-opus-5`)!.receiptFingerprint = null;
+    await applySync(store, device(DEVICE_B), payload(DEVICE_B, [day({ provider: "opencode", day: old, ...change })]), NOW);
+    expect(store.usage.get(`${DEVICE_B}|${old}|opencode|claude-opus-5`)?.duplicateOfDeviceId).toBeNull();
   });
 
   it("does not match an unfingerprinted old row that is itself a duplicate", async () => {
@@ -646,10 +689,10 @@ describe("applySync", () => {
   it("corrects an old estimate downwards when the re-read saw at least the same messages", async () => {
     const store = memoryStore();
     const old = "2026-08-01";
-    await applySync(store, device(DEVICE_A), payload(DEVICE_A, [day({ day: old, costUsd: 9, reasoningTokens: 800 })]), NOW);
+    await applySync(store, device(DEVICE_A), payload(DEVICE_A, [day({ day: old, costUsd: 9, outputTokens: 1800 })]), NOW);
     await applySync(store, device(DEVICE_A, DAY), payload(DEVICE_A, [day({ day: old, costUsd: 6 })]), NOW);
 
-    expect(store.usage.get(`${DEVICE_A}|${old}|claude|claude-opus-5`)).toMatchObject({ costUsd: 6, reasoningTokens: 0 });
+    expect(store.usage.get(`${DEVICE_A}|${old}|claude|claude-opus-5`)).toMatchObject({ costUsd: 6, outputTokens: 1000 });
     expect(store.builderDays.get(`${BUILDER}|${old}`)?.costUsd).toBe(6);
   });
 
@@ -777,7 +820,7 @@ describe("applySync", () => {
     await applySync(
       store,
       device(DEVICE_A),
-      payload(DEVICE_A, [day({ day: old, provider: "claude|opus", model: "5", costUsd: 9 })]),
+      payload(DEVICE_A, [day({ day: old, provider: "claude|opus", model: "5", costUsd: 9, receipts: [] })]),
       NOW,
     );
     await applySync(
@@ -787,7 +830,7 @@ describe("applySync", () => {
       NOW,
     );
 
-    // Read as the stored row, the new one would be kept: fewer receipts, fewer tokens.
+    // Read as the stored row, the new one would be kept: no previous receipts and fewer tokens.
     // It was written instead. The memory store's own key joins with "|", so it lands on the same entry.
     expect(store.usage.get(`${DEVICE_A}|${old}|claude|opus|5`)).toMatchObject({ provider: "claude", receiptCount: 2 });
   });

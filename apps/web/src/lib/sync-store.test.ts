@@ -12,8 +12,9 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { SyncDay, SyncPayload } from "@tokenburnmarket/core";
 import { db } from "@/db";
 import { builderDays, builders, devices, quarantineReviews, usageDays } from "@/db/schema";
+import { drizzleResolutionStore } from "./resolution-store";
 import { devicesWithUsage } from "./device-queries";
-import { applySync, regroupMachines, restoreRetiredQuarantines } from "./sync";
+import { applySync, regroupMachines, restoreRetiredQuarantines, rollupBuilderDays } from "./sync";
 import { drizzleSyncStore } from "./sync-store";
 
 /** .env.local is where a developer keeps the dev database; vitest does not read it. */
@@ -102,6 +103,41 @@ async function rolledCost(builderId: string, rowDay: string) {
 describe.skipIf(!connected)("the Drizzle Sync store", () => {
   beforeEach(cleanup);
   afterAll(cleanup);
+
+  it("keeps confirmed evidence out of recounts and refuses replays even on a different device", async () => {
+    const { builderId, device } = await seed();
+    const a = device(0);
+    const b = device(1);
+    await applySync(drizzleSyncStore, a, payload(a.id, [day()]), NOW);
+    await db.update(usageDays).set({
+      trustLevel: "quarantined", quarantineReasons: [{ code: "confirmed_synthetic", message: "reviewed" }],
+    }).where(eq(usageDays.deviceId, a.id));
+    expect(await restoreRetiredQuarantines(drizzleSyncStore, NOW, builderId)).toBe(0);
+    const rows = await drizzleSyncStore.usageRowsForDays(builderId, [DAY]);
+    expect(rows).toEqual([]);
+    await drizzleSyncStore.putBuilderDays(rollupBuilderDays(builderId, [DAY], rows));
+    expect((await drizzleSyncStore.staleBuilderDays()).filter((row) => row.builderId === builderId)).toEqual([]);
+
+    const snapshot = await drizzleResolutionStore.snapshotFor({
+      id: builderId, outcomes: [], holdUntil: null,
+      params: {
+        template: "threshold", scope: { kind: "global" }, period: { start: DAY, end: DAY },
+        threshold: { builderId, handle: "test", costUsd: 5 },
+      },
+    });
+    expect(snapshot.builders).toEqual([expect.objectContaining({ builderId, quarantined: false, costUsd: 0, totalTokens: 0 })]);
+
+    const fresh = day({ receipts: stream(12, "b"), model: "different" });
+    const blocked = await applySync(drizzleSyncStore, a, payload(a.id, [fresh]), NOW);
+    expect(blocked.days[0]?.trustLevel).toBe("quarantined");
+    const replay = day({ receipts: stream(10).reverse(), day: OLD, model: "renamed" });
+    const mixed = await applySync(drizzleSyncStore, b, payload(b.id, [replay, fresh]), NOW);
+    expect(mixed.days.map((row) => row.trustLevel)).toEqual(["quarantined", "verified"]);
+    expect(await rolledCost(builderId, OLD)).toBeUndefined();
+    expect(await rolledCost(builderId, DAY)).toBe(5.123456);
+    expect((await drizzleSyncStore.staleBuilderDays()).filter((row) => row.builderId === builderId)).toEqual([]);
+    expect((await usageRow(a.id, DAY))?.trustLevel).toBe("quarantined");
+  });
 
   it("finds each recent row's foreign receipts in one batch, per model", async () => {
     const { builderId, device } = await seed();

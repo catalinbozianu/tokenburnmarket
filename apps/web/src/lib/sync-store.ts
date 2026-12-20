@@ -55,6 +55,14 @@ const latestDecisionIsKeep = sql`(
   limit 1
 ) = 'keep'`;
 
+// Only an operator can set this reason. Keep the evidence for review, but
+// exclude a final invalidation from rollups so it cannot hold a market open.
+// An admin clearing the quarantine also clears this restriction.
+const confirmedSynthetic = sql`(
+  "usage_days"."trust_level" = 'quarantined'
+  and "usage_days"."quarantine_reasons" @> '[{"code":"confirmed_synthetic"}]'::jsonb
+)`;
+
 /** The columns the machine rule reads, for every query that feeds it. */
 const machineColumns = {
   deviceId: usageDays.deviceId,
@@ -75,6 +83,20 @@ const machineColumns = {
 };
 
 export const drizzleSyncStore: SyncStore & RestoreStore & ReconcileStore = {
+  async syntheticMatches(deviceId, fingerprints) {
+    const matches = await db
+      .selectDistinct({ deviceId: usageDays.deviceId, fingerprint: usageDays.receiptFingerprint })
+      .from(usageDays)
+      .where(and(confirmedSynthetic, or(
+        eq(usageDays.deviceId, deviceId),
+        inArray(usageDays.receiptFingerprint, fingerprints),
+      )));
+    return {
+      blockedDevice: matches.some((row) => row.deviceId === deviceId),
+      fingerprints: new Set(matches.flatMap((row) => row.fingerprint ? [row.fingerprint] : [])),
+    };
+  },
+
   async foreignReceipts(builderId, deviceId, rows) {
     /*
       One statement per RECEIPT_CHUNK hashes, however many rows they come from.
@@ -191,7 +213,7 @@ export const drizzleSyncStore: SyncStore & RestoreStore & ReconcileStore = {
         receiptFingerprint: usageDays.receiptFingerprint,
         duplicateOfDeviceId: usageDays.duplicateOfDeviceId,
         checkedAt: usageDays.checkedAt,
-        keptOut: sql<number>`case when "usage_days"."trust_level" = 'quarantined' and ${latestDecisionIsKeep}
+        keptOut: sql<number>`case when "usage_days"."trust_level" = 'quarantined' and (${confirmedSynthetic} or ${latestDecisionIsKeep})
           then 1 else 0 end`.mapWith((value) => Number(value) === 1),
       })
       .from(usageDays)
@@ -250,7 +272,7 @@ export const drizzleSyncStore: SyncStore & RestoreStore & ReconcileStore = {
             checkedAt: sql`excluded.checked_at`,
           },
           // An Admin may keep a row out after this Sync read it; the decision stands.
-          setWhere: sql`not coalesce(${latestDecisionIsKeep}, false)`,
+          setWhere: sql`not ${confirmedSynthetic} and not coalesce(${latestDecisionIsKeep}, false)`,
         });
     }
   },
@@ -263,7 +285,7 @@ export const drizzleSyncStore: SyncStore & RestoreStore & ReconcileStore = {
         and(
           eq(usageDays.trustLevel, "quarantined"),
           builderId === undefined ? undefined : eq(usageDays.builderId, builderId),
-          sql`not coalesce(${latestDecisionIsKeep}, false)`,
+          sql`not ${confirmedSynthetic} and not coalesce(${latestDecisionIsKeep}, false)`,
         ),
       );
   },
@@ -300,7 +322,7 @@ export const drizzleSyncStore: SyncStore & RestoreStore & ReconcileStore = {
     // after the verdict was worked out.
     for (const batch of chunks(rows)) {
       await db.execute(sql`
-        update ${usageDays} as u
+        update ${usageDays}
         set trust_level = x."trustLevel",
           quarantine_reasons = x."quarantineReasons",
           duplicate_of_device_id = x."duplicateOfDeviceId"
@@ -308,18 +330,11 @@ export const drizzleSyncStore: SyncStore & RestoreStore & ReconcileStore = {
           "deviceId" uuid, day date, provider text, model text,
           "trustLevel" trust_level, "quarantineReasons" jsonb, "duplicateOfDeviceId" uuid
         )
-        where u.device_id = x."deviceId" and u.day = x.day
-          and u.provider = x.provider and u.model = x.model
+        where not ${confirmedSynthetic} and usage_days.device_id = x."deviceId" and usage_days.day = x.day
+          and usage_days.provider = x.provider and usage_days.model = x.model
           and (
             x."trustLevel" = 'quarantined'
-            or coalesce((
-              select q.decision
-              from quarantine_reviews q
-              where q.device_id = u.device_id and q.day = u.day
-                and q.provider = u.provider and q.model = u.model
-              order by q.created_at desc
-              limit 1
-            ) <> 'keep', true)
+            or not coalesce(${latestDecisionIsKeep}, false)
           )
       `);
     }
@@ -335,7 +350,7 @@ export const drizzleSyncStore: SyncStore & RestoreStore & ReconcileStore = {
           sum(input_tokens + cached_input_tokens + cache_write_tokens + output_tokens + reasoning_tokens) as total_tokens,
           max(trust_level) as trust_level_min
         from usage_days
-        where duplicate_of_device_id is null
+        where duplicate_of_device_id is null and not ${confirmedSynthetic}
         group by builder_id, day
       ) c
       full join builder_days b on b.builder_id = c.builder_id and b.day = c.day
@@ -368,7 +383,7 @@ export const drizzleSyncStore: SyncStore & RestoreStore & ReconcileStore = {
         duplicateOfDeviceId: usageDays.duplicateOfDeviceId,
       })
       .from(usageDays)
-      .where(and(eq(usageDays.builderId, builderId), inArray(usageDays.day, [...days])));
+      .where(and(eq(usageDays.builderId, builderId), inArray(usageDays.day, [...days]), sql`not ${confirmedSynthetic}`));
   },
 
   async putBuilderDays(rows: readonly BuilderDayWrite[]) {

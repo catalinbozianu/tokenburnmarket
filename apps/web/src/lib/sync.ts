@@ -27,6 +27,7 @@ import {
 } from "@tokenburnmarket/core";
 import type { SyncDay, SyncPayload, TrustLevel } from "@tokenburnmarket/core";
 import type { UsageReason } from "@/db/schema";
+import { collectorMismatch, templatedRows } from "./collector-integrity";
 import {
   DUPLICATE_REASON,
   checkedVerdict,
@@ -157,6 +158,11 @@ export interface BuilderDayWrite {
 export type ReceiptOwners = Map<string, Set<string>>;
 
 export interface SyncStore {
+  /** Confirmed synthetic uploads block that uploader and exact replays on other Devices. */
+  syntheticMatches(deviceId: string, fingerprints: string[]): Promise<{
+    blockedDevice: boolean;
+    fingerprints: Set<string>;
+  }>;
   /**
    * Each row's receipts that sit on another Device's counted row for the same
    * day and model, for all `rows` at once. Duplicate rows cannot suppress their
@@ -515,18 +521,29 @@ export async function applySync(
   // the mint and market resolution. The Collector sends a day again once it
   // has begun.
   const refused = new Map<string, SyncDayOutcome>();
+  const templated = templatedRows(payload.days);
+  const fingerprints = new Map(payload.days.map((row) => [row, receiptFingerprint(row.receipts)]));
+  const blocked = await store.syntheticMatches(device.id, [...fingerprints.values()].filter((f) => f !== null));
   for (const row of payload.days) {
+    const fingerprint = fingerprints.get(row);
+    const mismatch = blocked.blockedDevice || (fingerprint && blocked.fingerprints.has(fingerprint))
+      ? { code: "blocked_upload", message: "This device or receipt stream was previously invalidated." }
+      : collectorMismatch(row, templated);
     const check = checkPlausibility(usageDayInputFromSyncDay(row), { now });
-    if (check.trustLevel !== "quarantined") continue;
+    if (!mismatch && check.trustLevel !== "quarantined") continue;
     refused.set(usageKey(row), {
       day: row.day,
       provider: row.provider,
       model: row.model,
       trustLevel: "quarantined",
-      reasons: check.reasons.map((reason) => ({ ...reason })),
+      reasons: mismatch ? [mismatch] : check.reasons.map((reason) => ({ ...reason })),
     });
   }
   const accepted = payload.days.filter((row) => !refused.has(usageKey(row)));
+
+  if (accepted.length === 0) {
+    return { days: payload.days.map((row) => refused.get(usageKey(row))!), nextWatermark: device.watermarkDay };
+  }
 
   const floor = backfillFloor(device.watermarkDay);
   const days = [...new Set(accepted.map((row) => row.day))];
@@ -600,7 +617,7 @@ export async function applySync(
       trustLevel: verdict.trustLevel,
       quarantineReasons: verdict.reasons,
       receiptCount: row.receipts.length,
-      receiptFingerprint: receiptFingerprint(row.receipts),
+      receiptFingerprint: fingerprints.get(row) ?? null,
       duplicateOfDeviceId: verdict.duplicateOfDeviceId,
       checkedAt: now,
     };
