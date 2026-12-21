@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { Server as NetServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -219,6 +219,23 @@ describe("the listener", () => {
     const lines: string[] = [];
     await start((line) => lines.push(line));
     expect(lines).toEqual([expect.stringContaining("Live usage is off, still trying"), "Live usage is on."]);
+  });
+
+  it("keeps listening when a single connection fails", async () => {
+    const listen = vi.spyOn(NetServer.prototype, "listen");
+    const lines: string[] = [];
+    try {
+      await start((line) => lines.push(line));
+      const server = listen.mock.contexts.at(-1) as NetServer;
+      const attempts = listen.mock.calls.length;
+      server.emit("error", Object.assign(new Error("accept EMFILE"), { code: "EMFILE" }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(listen).toHaveBeenCalledTimes(attempts);
+      expect(lines.at(-1)).toBe("Live usage missed a connection: EMFILE");
+      expect(await send(JSON.stringify(logs(claudeEvent)))).toBe(200);
+    } finally {
+      listen.mockRestore();
+    }
   });
 
   it("keeps a hash and a time only, and reports the last one", async () => {

@@ -47,7 +47,7 @@ export interface TranscriptCall {
   model: string;
   /** The model the transcript names. It differs from `model` only for a Codex alias. */
   nativeModel: string;
-  /** What the live event names: Claude's request id, Codex's thread id. */
+  /** What the live event names: Claude's request id, Codex's thread id. Empty when a proxy dropped it, which never matches. */
   source: string;
   /** Unique per response: Claude's request id, Codex's response id. */
   id: string;
@@ -250,6 +250,8 @@ export function listenForLiveUsage(
     retryMs = firstRetry;
   });
   server.on("error", (error) => {
+    // A failed connection leaves the server listening, and listening twice throws.
+    if (server.listening) return complain(`Live usage missed a connection: ${(error as NodeJS.ErrnoException).code ?? "unknown error"}`);
     complain(`Live usage is off, still trying: ${error.message}`);
     if (closed) return;
     timer = setTimeout(listen, retryMs);

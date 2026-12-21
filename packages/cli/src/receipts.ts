@@ -209,12 +209,12 @@ export function readClaudeStreams(
           : sha256(`${messageId}:${requestId}`);
         add(index, day, "claude", model, hash);
 
-        if (!onCall || proxied || !isRecord(entry.message.usage)) continue;
+        if (!onCall || !isRecord(entry.message.usage)) continue;
         const usage = entry.message.usage;
         const counters = liveCounters(usage.input_tokens, usage.cache_read_input_tokens,
           usage.cache_creation_input_tokens, usage.output_tokens);
         if (counters) onCall({ provider: "claude", day, at: Date.parse(entry.timestamp as string),
-          model, nativeModel: model, source: requestId, id: requestId, counters });
+          model, nativeModel: model, source: proxied ? "" : requestId, id: proxied ? messageId : requestId, counters });
       }
     }
   }

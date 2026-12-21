@@ -95,7 +95,9 @@ and drop the session and account ids from Claude Code's metrics too.
 A sync sends a response only if the local
 transcript has it at the same time, with the same model and token counts. Each
 report counts for one response. Work done before you turn this on, or while the
-daemon is off, has no live record and does not score.
+daemon is off, has no live record and does not score. Neither does Claude Code
+behind a proxy (`ANTHROPIC_BASE_URL`) that drops the `request-id` header, because
+its events cannot be matched.
 
 What happens to the telemetry:
 
@@ -106,8 +108,10 @@ What happens to the telemetry:
   leave it out. The daemon never stores, logs or uploads it.
 - The lines above turn off what can be turned off: the session and account ids in
   Claude Code, and tool output in Codex. Prompt text is off by default in both.
-  Claude Code still sends the organization id, and Codex the account id and the
-  commands it runs. The daemon drops those as well.
+- The daemon also receives and drops the rest of what they send. Claude Code: the
+  organization id, a random user id, your plan, and plugin, hook, tool and some MCP
+  server names. Codex: the account id, the computer's name, the list of MCP
+  servers, and tool names with their arguments, such as the commands it runs.
 
 One risk is left. While the daemon is not running, another program could listen on
 port 47318 and receive the events. It would have to be running on your computer

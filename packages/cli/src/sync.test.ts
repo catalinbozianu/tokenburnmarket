@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { verifySyncBody } from "@tokenburnmarket/core";
@@ -500,6 +500,20 @@ describe("runtime sync", () => {
     });
     expect(turns).toEqual([{ hash: expect.stringMatching(/^[0-9a-f]{64}$/), inputTokens: 1000, cachedInputTokens: 0,
       cacheWriteTokens: 0, outputTokens: 200, reasoningTokens: 0 }]);
+  });
+
+  it("says so for Claude Code behind a proxy, which drops the request id", async () => {
+    const root = mkdtempSync(join(tmpdir(), "tbm-proxied-"));
+    mkdirSync(join(root, "projects/p"), { recursive: true });
+    writeFileSync(join(root, "projects/p/a.jsonl"), JSON.stringify({ type: "assistant", requestId: null,
+      timestamp: "2026-08-22T10:00:00.000Z",
+      message: { id: "msg_1", model: "claude-sonnet-5", usage: { input_tokens: 1000, output_tokens: 200 } } }));
+    const lines: string[] = [];
+    await sync({
+      configPath: freshConfig().path, now: () => NOW, env: { ...ENV, CLAUDE_CONFIG_DIR: root }, home: root, dryRun: true,
+      readUsage: async () => ONE_DAY, readTurns: () => new Map(), log: (line) => lines.push(line),
+    });
+    expect(lines.join("\n")).toContain("No Claude Code usage was recorded live");
   });
 
   it("says so when an agent was used but nothing was recorded live", async () => {
