@@ -232,6 +232,33 @@ describe("the listener", () => {
     expect(await liveUsageStatus(dir, now, port)).toContain("off, the daemon is not listening");
   });
 
+  it("leaves no trace of the account or the work on disk or in the log", async () => {
+    const lines: string[] = [];
+    await start((line) => lines.push(line));
+    const secrets = {
+      "user.email": "secret-email@example.com", "user.id": "secret-user", "user.account_id": "secret-account",
+      "user.account_uuid": "secret-uuid", "organization.id": "secret-org", "session.id": "secret-session",
+      prompt: "secret-prompt", output: "secret-output", arguments: "secret-command",
+    };
+    const body = JSON.stringify({ ...logs(
+      { ...claudeEvent, ...secrets }, { ...codexEvent, ...secrets },
+      { ...secrets, "event.name": "codex.tool_result" }, { ...secrets, "event.name": "secret-event" },
+    ), extra: "secret-extra" });
+    expect(await send(body)).toBe(200);
+    // Every way to fail, too: broken JSON, a refused sender and a disk that cannot be written.
+    expect(await send(body.slice(0, -1))).toBe(400);
+    expect(await send(body, { host: "secret-host" })).toBe(403);
+    const stored = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+      .map((entry) => entry.name + readFileSync(join(entry.parentPath, entry.name), "utf8")).join("\n");
+    rmSync(join(dir, "live-usage"), { recursive: true });
+    writeFileSync(join(dir, "live-usage"), "");
+    expect(await send(body)).toBe(503);
+
+    expect(stored).toMatch(/^\d{4}-\d\d-\d\d([0-9a-f]{64} \d{13}\n){2}$/);
+    expect(lines.at(-1)).toMatch(/^Could not record live usage: E[A-Z]+$/);
+    expect(stored + lines.join("\n")).not.toMatch(/secret/i);
+  });
+
   it("refuses what a web page could send", async () => {
     await start();
     const body = JSON.stringify(logs(claudeEvent));

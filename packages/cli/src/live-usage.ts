@@ -8,7 +8,9 @@
   Only paired calls become runtime records, so editing or copying transcript
   lines later cannot add usage, reprice it or move it to another day (ADR 0009).
 
-  Telemetry also carries account details. Nothing but the hash and time is kept.
+  Telemetry also carries the account email and other details. The receiver picks
+  out the fields below and drops the rest unread. Only the hash and time are kept,
+  and nothing from a request is ever logged.
 */
 import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -25,6 +27,13 @@ const MAX_DAY_BYTES = 16 * 1024 * 1024;
 /** Agents write the transcript line and report the response within the same second. */
 const MATCH_WINDOW_MS = 60_000;
 const MAX_RETRY_MS = 60_000;
+
+/** The only attributes read from an event. */
+const EVENT_FIELDS = new Set([
+  "event.name", "event.kind", "event.timestamp", "model", "request_id", "conversation.id",
+  "input_tokens", "cache_read_tokens", "cache_creation_tokens", "output_tokens",
+  "input_token_count", "cached_token_count", "cache_write_token_count", "output_token_count", "reasoning_token_count",
+]);
 
 type Counters = Omit<RuntimeTurn, "hash">;
 
@@ -80,7 +89,7 @@ function list(value: unknown, key: string): Record<string, unknown>[] {
 export function liveFingerprints(body: unknown): string[] {
   const found: string[] = [];
   for (const record of list(body, "resourceLogs").flatMap((r) => list(r, "scopeLogs")).flatMap((s) => list(s, "logRecords"))) {
-    const a = Object.fromEntries(list(record, "attributes").map(({ key, value }) =>
+    const a = Object.fromEntries(list(record, "attributes").filter(({ key }) => EVENT_FIELDS.has(String(key))).map(({ key, value }) =>
       [String(key), Object.values((value ?? {}) as Record<string, unknown>)[0]]));
     const at = typeof a["event.timestamp"] === "string" ? Date.parse(a["event.timestamp"]) : NaN;
     if (Number.isNaN(at) || typeof a.model !== "string" || !a.model) continue;
@@ -229,7 +238,7 @@ export function listenForLiveUsage(
         complain("Live usage for the day is full. Later responses will not score.");
         reply(507);
       } catch (error) {
-        complain(`Could not record live usage: ${error instanceof Error ? error.message : String(error)}`);
+        complain(`Could not record live usage: ${(error as NodeJS.ErrnoException).code ?? "unknown error"}`);
         reply(503);
       }
     });

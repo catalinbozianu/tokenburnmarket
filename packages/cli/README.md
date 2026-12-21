@@ -71,7 +71,9 @@ let them report each response to the daemon. Add this to `~/.claude/settings.jso
     "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
     "OTEL_LOGS_EXPORTER": "otlp",
     "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL": "http/json",
-    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://127.0.0.1:47318/v1/logs"
+    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://127.0.0.1:47318/v1/logs",
+    "OTEL_METRICS_INCLUDE_SESSION_ID": "false",
+    "OTEL_METRICS_INCLUDE_ACCOUNT_UUID": "false"
   }
 }
 ```
@@ -80,22 +82,37 @@ And this to `~/.codex/config.toml`:
 
 ```toml
 [otel]
+log_sse_deltas = false
+tool_result = { max_bytes = 0 }
 exporter = { otlp-http = { endpoint = "http://127.0.0.1:47318/v1/logs", protocol = "json" } }
 ```
 
 Restart the agents and check `tokenburnmarket status`: "Live usage" says whether
 the daemon is listening and when it last recorded a response. If you already
-send these logs to a collector of your own, these lines replace that endpoint.
+send telemetry to a collector of your own, these lines replace the logs endpoint
+and drop the session and account ids from Claude Code's metrics too.
 
-The daemon listens on this machine only and keeps the time and one hash per
-response, never the telemetry itself. A sync sends a response only if the local
+A sync sends a response only if the local
 transcript has it at the same time, with the same model and token counts. Each
 report counts for one response. Work done before you turn this on, or while the
 daemon is off, has no live record and does not score.
 
-Telemetry includes your account email and organization id. While the daemon is
-not running, another program on this computer could take port 47318 and receive
-it. Remove the lines above if you stop using the daemon.
+What happens to the telemetry:
+
+- It goes to `127.0.0.1`, your own computer, and nowhere else.
+- The daemon keeps the time and one hash per response, and drops everything else.
+  The hash covers the request or thread id, the model and the token counts.
+- Your account email is in the events of both agents, and neither has a setting to
+  leave it out. The daemon never stores, logs or uploads it.
+- The lines above turn off what can be turned off: the session and account ids in
+  Claude Code, and tool output in Codex. Prompt text is off by default in both.
+  Claude Code still sends the organization id, and Codex the account id and the
+  commands it runs. The daemon drops those as well.
+
+One risk is left. While the daemon is not running, another program could listen on
+port 47318 and receive the events. It would have to be running on your computer
+already, and a program running as you can read `~/.claude` and `~/.codex` anyway.
+If you stop using the daemon, remove the lines.
 
 ## Add MCP (optional)
 

@@ -26,11 +26,15 @@ const claudeLiveConfig = `{
     "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
     "OTEL_LOGS_EXPORTER": "otlp",
     "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL": "http/json",
-    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://127.0.0.1:47318/v1/logs"
+    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://127.0.0.1:47318/v1/logs",
+    "OTEL_METRICS_INCLUDE_SESSION_ID": "false",
+    "OTEL_METRICS_INCLUDE_ACCOUNT_UUID": "false"
   }
 }`;
 
 const codexLiveConfig = `[otel]
+log_sse_deltas = false
+tool_result = { max_bytes = 0 }
 exporter = { otlp-http = { endpoint = "http://127.0.0.1:47318/v1/logs", protocol = "json" } }`;
 
 export default function DocsSetupPage() {
@@ -207,13 +211,20 @@ export default function DocsSetupPage() {
         </pre>
         <p className="mt-5 text-[0.95rem] text-muted">
           Restart the agents, then check that <span className="type-data">tokenburnmarket status</span> says the
-          daemon is listening. If you already send these logs to a collector of your own, these lines replace
-          that endpoint. Remove them if you stop using the daemon: the telemetry includes your account email,
-          and another program on this computer could take over the port.
+          daemon is listening. If you already send telemetry to a collector of your own, these lines replace the
+          logs endpoint and drop the session and account ids from Claude Code&apos;s metrics too.
         </p>
         <p className="mt-3 text-[0.95rem] text-muted">
-          The daemon keeps the time and a hash of each response, nothing else. Earlier work has no live record
-          and does not score.
+          The telemetry goes only to 127.0.0.1, your own computer. The daemon keeps the time and a hash of each
+          response and drops the rest. Both agents put your account email in these events, with no setting to
+          leave it out. The daemon never stores, logs or uploads it. If you stop using the daemon, remove these
+          lines.{" "}
+          <a href="https://github.com/formidable-oss/tokenburnmarket/blob/main/packages/cli/README.md#score-claude-code-and-codex" className="inline-link">
+            What each agent sends
+          </a>
+        </p>
+        <p className="mt-3 text-[0.95rem] text-muted">
+          Earlier work has no live record and does not score.
         </p>
       </section>
 
