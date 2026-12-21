@@ -1,11 +1,12 @@
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { verifySyncBody } from "@tokenburnmarket/core";
 import { generateDeviceKeyPair } from "@tokenburnmarket/core/signing";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { UsageAggregate } from "./ccusage";
 import { writeConfig, type DeviceConfig } from "./config";
+import { liveFingerprints, saveFingerprints } from "./live-usage";
 import { msUntilScheduledSync, pageDays, sync } from "./sync";
 
 const NOW = new Date("2026-08-22T18:00:00.000Z");
@@ -474,6 +475,29 @@ describe("runtime sync", () => {
     expect(lines.join("\n")).toContain("runtime");
     expect(lines.at(-1)).toContain("$0.53");
     expect(lines.join("\n")).not.toContain("$1.25");
+  });
+
+  it("uploads responses recorded live when T3 Code saw less of the day", async () => {
+    const { path } = freshConfig();
+    const attributes = Object.entries({ "event.name": "api_request", request_id: "req_1", input_tokens: "1000", output_tokens: "200" })
+      .map(([name, stringValue]) => ({ key: name, value: { stringValue } }));
+    saveFingerprints(dirname(path), liveFingerprints({ resourceLogs: [{ scopeLogs: [{ logRecords: [{ attributes }] }] }] }), NOW);
+    let turns: unknown;
+    await sync({
+      configPath: path, now: () => NOW, env: ENV, home: tmpdir(), log: () => {},
+      collectUsage: async (options) => {
+        options?.onCall?.({ provider: "claude", day: "2026-08-22", model: "claude-sonnet-5", source: "req_1", id: "req_1",
+          counters: { inputTokens: 1000, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 200, reasoningTokens: 0 } });
+        return { aggregates: ONE_DAY, receipts: new Map([[key, new Set(["a".repeat(64)])]]) };
+      },
+      readTurns: () => new Map([[key, [turn]]]),
+      fetch: async (_url, init) => {
+        turns = JSON.parse(String(init?.body)).payload.days[0].turns;
+        return Response.json({ days: [], nextWatermark: null });
+      },
+    });
+    expect(turns).toEqual([{ hash: expect.stringMatching(/^[0-9a-f]{64}$/), inputTokens: 1000, cachedInputTokens: 0,
+      cacheWriteTokens: 0, outputTokens: 200, reasoningTokens: 0 }]);
   });
 
   it("never totals a refused upload as spend, even if the old response omitted a price", async () => {

@@ -17,6 +17,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { currentConfigDir } from "./config.js";
+import { listenForLiveUsage } from "./live-usage.js";
 import { SYNC_SLOT_TIMES } from "@tokenburnmarket/core";
 import { msUntilScheduledSync, sync } from "./sync.js";
 import { USAGE_ENVIRONMENT_KEYS, usageEnvironment } from "./usage-environment.js";
@@ -130,7 +131,8 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  */
 export async function daemon(options: DaemonOptions = {}): Promise<number> {
   const log = options.log ?? ((line: string) => console.log(line));
-  const lock = acquireLock(lockPathFor(options.configDir ?? currentConfigDir()));
+  const configDir = options.configDir ?? currentConfigDir();
+  const lock = acquireLock(lockPathFor(configDir));
   if (!lock.ok) {
     log(`A daemon is already running on this machine, as process ${lock.heldBy}.`);
     return 1;
@@ -151,6 +153,8 @@ export async function daemon(options: DaemonOptions = {}): Promise<number> {
     process.once("SIGTERM", stop);
   }
 
+  const live = supervised ? listenForLiveUsage(configDir, log) : undefined;
+
   log(`Syncing at ${SYNC_SLOT_TIMES}. Stop with ctrl-c.`);
 
   try {
@@ -170,6 +174,8 @@ export async function daemon(options: DaemonOptions = {}): Promise<number> {
       await wait(untilNextSlot());
     }
   } finally {
+    live?.close();
+    live?.closeAllConnections(); // Agents hold theirs open, which would block a restart.
     lock.release();
   }
   return 0;

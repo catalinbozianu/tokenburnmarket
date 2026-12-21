@@ -16,8 +16,9 @@ export default function DocsVerificationPage() {
       <p className="eyebrow"><Glyph name="verified" size={16} />Verification</p>
       <h1 className="type-title mt-3">What counts toward your score?</h1>
       <p className="page-intro mt-4">
-        Collector 0.6.0 and later can score completed T3 Code turns that match local history, or usage the server
-        confirms directly with a provider. You can still inspect unsupported usage locally.
+        Collector 0.6.0 and later can score completed T3 Code turns and live Claude Code or Codex responses that
+        match local history, or usage the server confirms directly with a provider. You can still inspect
+        unsupported usage locally.
       </p>
       <h2 className="type-heading mt-10">Read the source on your profile</h2>
       <dl className="mt-4 divide-y divide-border border-y border-border">
@@ -28,6 +29,14 @@ export default function DocsVerificationPage() {
             Only completed turns that agree with the corresponding local history qualify.
             Partial turns, turns spanning midnight UTC and ambiguous matches are skipped.
             A machine owner can edit both local records.
+          </dd>
+        </div>
+        <div className="py-5">
+          <dt className="flex items-center gap-2 font-semibold"><Glyph name="computer" className="text-primary" />Claude Code and Codex, live</dt>
+          <dd className="mt-2 text-muted">
+            Outside T3 Code, both agents can report each response to the daemon while they work.
+            A response counts when its session and exact token counts also appear in the local transcript.
+            Work done before you turn this on, or while the daemon is off, has no live record and does not score.
           </dd>
         </div>
         <div className="py-5">

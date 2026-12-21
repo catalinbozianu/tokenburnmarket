@@ -19,6 +19,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import * as zlib from "node:zlib";
+import { codexCounters, liveCounters, type TranscriptCall } from "./live-usage.js";
 import { expandUsagePath, usageEnvironment, usageRoots } from "./usage-environment.js";
 
 /** Streams keyed by (day, provider, model). Values are unique hashes. */
@@ -172,7 +173,11 @@ function countedByCcusage(usage: unknown): boolean {
  * Resumed and compacted sessions repeat messages across files, so the same hash
  * arriving twice is expected and the set collapses it.
  */
-export function readClaudeStreams(roots: readonly string[], sinceDay?: string): ReceiptIndex {
+export function readClaudeStreams(
+  roots: readonly string[],
+  sinceDay?: string,
+  onCall?: (call: TranscriptCall) => void,
+): ReceiptIndex {
   const index: ReceiptIndex = new Map();
 
   for (const root of roots) {
@@ -203,6 +208,12 @@ export function readClaudeStreams(roots: readonly string[], sinceDay?: string): 
           ? sha256(JSON.stringify(["claude-message", messageId]))
           : sha256(`${messageId}:${requestId}`);
         add(index, day, "claude", model, hash);
+
+        if (!onCall || proxied || !isRecord(entry.message.usage)) continue;
+        const usage = entry.message.usage;
+        const counters = liveCounters(usage.input_tokens, usage.cache_read_input_tokens,
+          usage.cache_creation_input_tokens, usage.output_tokens);
+        if (counters) onCall({ provider: "claude", day, model, source: requestId, id: requestId, counters });
       }
     }
   }
@@ -235,7 +246,10 @@ export function pricedModel(rolloutModel: string, priced?: readonly string[]): s
 export function readCodexStreams(
   roots: readonly string[],
   sinceDay?: string,
-  options: { sessionModels?: ReadonlyMap<string, readonly string[]> } = {},
+  options: {
+    sessionModels?: ReadonlyMap<string, readonly string[]>;
+    onCall?: (call: TranscriptCall) => void;
+  } = {},
 ): ReceiptIndex {
   const index: ReceiptIndex = new Map();
 
@@ -282,6 +296,13 @@ export function readCodexStreams(
           if (sessionId && requestModel && day && (!sinceDay || day >= sinceDay) &&
             typeof responseId === "string" && responseId && isRecord(payload.usage)) {
             if (!requests.has(responseId)) requests.set(responseId, { day, model: requestModel, sessionId });
+            const usage = payload.usage;
+            const counters = codexCounters(usage.input_tokens, usage.cached_input_tokens,
+              usage.cache_write_input_tokens, usage.output_tokens, usage.reasoning_output_tokens);
+            if (counters && typeof payload.thread_id === "string") {
+              options.onCall?.({ provider: "codex", day, model: pricedModel(requestModel, priced),
+                source: payload.thread_id, id: responseId, counters });
+            }
           }
           continue;
         }
@@ -437,11 +458,16 @@ export function readReceiptStreams(
   env: NodeJS.ProcessEnv,
   home: string,
   sinceDay?: string,
-  options: { codexSessionModels?: ReadonlyMap<string, readonly string[]> } = {},
+  options: {
+    codexSessionModels?: ReadonlyMap<string, readonly string[]>;
+    onCall?: (call: TranscriptCall) => void;
+  } = {},
 ): ReceiptIndex {
-  const index = readClaudeStreams(claudeRoots(env, home), sinceDay);
+  const index = readClaudeStreams(claudeRoots(env, home), sinceDay, options.onCall);
   const rest = [
-    readCodexStreams(codexRoots(env, home), sinceDay, { sessionModels: options.codexSessionModels }),
+    readCodexStreams(codexRoots(env, home), sinceDay, {
+      sessionModels: options.codexSessionModels, onCall: options.onCall,
+    }),
     readGrokStreams(grokRoots(env, home), sinceDay),
     readPiStreams(usageRoots(usageEnvironment(env, home).PI_AGENT_DIR, home, [join(home, ".pi", "agent", "sessions")]), sinceDay),
   ];

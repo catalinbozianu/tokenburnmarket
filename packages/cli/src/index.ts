@@ -44,7 +44,8 @@ const USAGE = `tokenburnmarket
   --quiet          print nothing unless something went wrong
   --version        print the version
 
-Scoring needs matched T3 Code runtime usage or a server-confirmed provider report.
+Scoring needs runtime usage that matches local history, from T3 Code or live from
+Claude Code and Codex, or a server-confirmed provider report.
 
 The MCP server exposes sync_usage, my_stats, my_communities, list_markets and
 place_bet. place_bet quotes the trade and spends nothing unless it is called
