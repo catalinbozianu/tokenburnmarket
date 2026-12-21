@@ -213,7 +213,8 @@ export function readClaudeStreams(
         const usage = entry.message.usage;
         const counters = liveCounters(usage.input_tokens, usage.cache_read_input_tokens,
           usage.cache_creation_input_tokens, usage.output_tokens);
-        if (counters) onCall({ provider: "claude", day, model, source: requestId, id: requestId, counters });
+        if (counters) onCall({ provider: "claude", day, at: Date.parse(entry.timestamp as string),
+          model, nativeModel: model, source: requestId, id: requestId, counters });
       }
     }
   }
@@ -300,8 +301,8 @@ export function readCodexStreams(
             const counters = codexCounters(usage.input_tokens, usage.cached_input_tokens,
               usage.cache_write_input_tokens, usage.output_tokens, usage.reasoning_output_tokens);
             if (counters && typeof payload.thread_id === "string") {
-              options.onCall?.({ provider: "codex", day, model: pricedModel(requestModel, priced),
-                source: payload.thread_id, id: responseId, counters });
+              options.onCall?.({ provider: "codex", day, at: Date.parse(entry.timestamp as string),
+                model: pricedModel(requestModel, priced), nativeModel: requestModel, source: payload.thread_id, id: responseId, counters });
             }
           }
           continue;

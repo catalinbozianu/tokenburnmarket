@@ -10,8 +10,10 @@ matching report it fetches for a dedicated organization API key. A transcript or
 a signed total alone is insufficient. Earlier scores stay in place.
 
 Uploads contain UTC dates, agent and model names, token totals, local cost
-estimates, per-turn counters and hashed identifiers. Prompts, raw session
-IDs, credentials and file paths stay local.
+estimates, per-turn counters and hashed identifiers. For Claude Code and Codex
+used outside T3 Code the counters are per API response, which shows a finer
+pattern of your day than T3 turns do. Prompts, raw session IDs, credentials and
+file paths stay local.
 
 ## Connect
 
@@ -81,10 +83,19 @@ And this to `~/.codex/config.toml`:
 exporter = { otlp-http = { endpoint = "http://127.0.0.1:47318/v1/logs", protocol = "json" } }
 ```
 
-Restart the agents. The daemon has to be running. It listens on this machine
-only and keeps one hash per response, never the telemetry itself. A sync sends a
-response only if the same session and token counts are in the local transcript.
-Earlier usage has no live record and does not score.
+Restart the agents and check `tokenburnmarket status`: "Live usage" says whether
+the daemon is listening and when it last recorded a response. If you already
+send these logs to a collector of your own, these lines replace that endpoint.
+
+The daemon listens on this machine only and keeps the time and one hash per
+response, never the telemetry itself. A sync sends a response only if the local
+transcript has it at the same time, with the same model and token counts. Each
+report counts for one response. Work done before you turn this on, or while the
+daemon is off, has no live record and does not score.
+
+Telemetry includes your account email and organization id. While the daemon is
+not running, another program on this computer could take port 47318 and receive
+it. Remove the lines above if you stop using the daemon.
 
 ## Add MCP (optional)
 
@@ -143,7 +154,7 @@ native thread. Usage outside the matched portion earns no score. Missing
 runtime records may mean the tool is unsupported, the local profile was
 unavailable, or no eligible turn has completed yet.
 
-Claude Code and Codex responses reported to the daemon are matched one by one to
+Claude Code and Codex responses reported to the daemon are matched one to one with
 their transcript. If T3 Code covers the same day and model, the fuller source
 counts and the two are never added.
 

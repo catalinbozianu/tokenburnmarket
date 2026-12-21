@@ -9,9 +9,10 @@
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "./args.js";
 import { connect } from "./connect.js";
-import { currentConfigPath, readConfig, resolveServerUrl } from "./config.js";
+import { currentConfigDir, currentConfigPath, readConfig, resolveServerUrl } from "./config.js";
 import { describeError } from "./errors.js";
 import { daemon, installDaemon, installSnippet, restartDaemonService } from "./daemon.js";
+import { liveUsageStatus } from "./live-usage.js";
 import { runMcpServer } from "./mcp.js";
 import { mcpSetupLines } from "./setup.js";
 import { sync } from "./sync.js";
@@ -76,7 +77,7 @@ async function printUpdateNotice(): Promise<void> {
 }
 
 /** What `status` prints. Never the token, never the private key. */
-function status(): void {
+async function status(): Promise<void> {
   const path = currentConfigPath();
   const config = readConfig(path);
   if (!config) {
@@ -91,6 +92,7 @@ function status(): void {
   console.log(`Connected   ${config.connectedAt}`);
   console.log(`Synced to   ${config.lastSyncedDay ?? "never"}`);
   console.log(`Last sync   ${config.lastSyncedAt ?? "never"}`);
+  console.log(`Live usage  ${await liveUsageStatus(currentConfigDir())}`);
   console.log(`Config      ${path}`);
 }
 
@@ -140,7 +142,7 @@ async function main(): Promise<number> {
       return code;
     }
     case "status":
-      status();
+      await status();
       console.log(`Version     ${CLI_VERSION}`);
       await printUpdateNotice();
       return 0;

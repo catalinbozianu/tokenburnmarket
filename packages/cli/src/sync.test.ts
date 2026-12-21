@@ -479,14 +479,16 @@ describe("runtime sync", () => {
 
   it("uploads responses recorded live when T3 Code saw less of the day", async () => {
     const { path } = freshConfig();
-    const attributes = Object.entries({ "event.name": "api_request", request_id: "req_1", input_tokens: "1000", output_tokens: "200" })
+    const attributes = Object.entries({ "event.name": "api_request", request_id: "req_1",
+      model: "claude-sonnet-5", "event.timestamp": "2026-08-22T10:00:00.010Z", input_tokens: "1000", output_tokens: "200" })
       .map(([name, stringValue]) => ({ key: name, value: { stringValue } }));
     saveFingerprints(dirname(path), liveFingerprints({ resourceLogs: [{ scopeLogs: [{ logRecords: [{ attributes }] }] }] }), NOW);
     let turns: unknown;
     await sync({
       configPath: path, now: () => NOW, env: ENV, home: tmpdir(), log: () => {},
       collectUsage: async (options) => {
-        options?.onCall?.({ provider: "claude", day: "2026-08-22", model: "claude-sonnet-5", source: "req_1", id: "req_1",
+        options?.onCall?.({ provider: "claude", day: "2026-08-22", at: Date.parse("2026-08-22T10:00:00.000Z"),
+          model: "claude-sonnet-5", nativeModel: "claude-sonnet-5", source: "req_1", id: "req_1",
           counters: { inputTokens: 1000, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 200, reasoningTokens: 0 } });
         return { aggregates: ONE_DAY, receipts: new Map([[key, new Set(["a".repeat(64)])]]) };
       },
@@ -498,6 +500,25 @@ describe("runtime sync", () => {
     });
     expect(turns).toEqual([{ hash: expect.stringMatching(/^[0-9a-f]{64}$/), inputTokens: 1000, cachedInputTokens: 0,
       cacheWriteTokens: 0, outputTokens: 200, reasoningTokens: 0 }]);
+  });
+
+  it("says so when an agent was used but nothing was recorded live", async () => {
+    const run = async (observations: Map<string, (typeof turn)[]>) => {
+      const lines: string[] = [];
+      await sync({
+        configPath: freshConfig().path, now: () => NOW, env: ENV, home: tmpdir(), dryRun: true, log: (line) => lines.push(line),
+        collectUsage: async (options) => {
+          options?.onCall?.({ provider: "claude", day: "2026-08-22", at: NOW.getTime(), model: "claude-sonnet-5",
+            nativeModel: "claude-sonnet-5", source: "req_1", id: "req_1", counters: turn });
+          return { aggregates: ONE_DAY, receipts: new Map() };
+        },
+        readTurns: () => observations,
+      });
+      return lines.join("\n");
+    };
+    expect(await run(new Map())).toContain("No Claude Code usage was recorded live");
+    expect(await run(new Map())).not.toContain("No Codex usage");
+    expect(await run(new Map([[key, [turn]]]))).not.toContain("recorded live");
   });
 
   it("never totals a refused upload as spend, even if the old response omitted a price", async () => {

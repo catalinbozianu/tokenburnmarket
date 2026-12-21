@@ -119,6 +119,8 @@ export interface DaemonOptions {
   maxRuns?: number;
   runSync?: () => Promise<number>;
   wait?: (ms: number) => Promise<void>;
+  /** Injected in tests, with maxRuns: listen for live usage on this port. */
+  livePort?: number;
   /** Injected in tests: how long until the next slot. */
   untilNextSlot?: () => number;
 }
@@ -153,7 +155,9 @@ export async function daemon(options: DaemonOptions = {}): Promise<number> {
     process.once("SIGTERM", stop);
   }
 
-  const live = supervised ? listenForLiveUsage(configDir, log) : undefined;
+  const live = supervised || options.livePort !== undefined
+    ? listenForLiveUsage(configDir, log, { port: options.livePort })
+    : undefined;
 
   log(`Syncing at ${SYNC_SLOT_TIMES}. Stop with ctrl-c.`);
 
@@ -175,7 +179,6 @@ export async function daemon(options: DaemonOptions = {}): Promise<number> {
     }
   } finally {
     live?.close();
-    live?.closeAllConnections(); // Agents hold theirs open, which would block a restart.
     lock.release();
   }
   return 0;

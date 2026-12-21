@@ -21,6 +21,18 @@ const codexConfig = `[mcp_servers.tokenburnmarket]
 command = "npx"
 args = ["-y", "tokenburnmarket", "mcp"]`;
 
+const claudeLiveConfig = `{
+  "env": {
+    "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+    "OTEL_LOGS_EXPORTER": "otlp",
+    "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL": "http/json",
+    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://127.0.0.1:47318/v1/logs"
+  }
+}`;
+
+const codexLiveConfig = `[otel]
+exporter = { otlp-http = { endpoint = "http://127.0.0.1:47318/v1/logs", protocol = "json" } }`;
+
 export default function DocsSetupPage() {
   return (
     <article>
@@ -28,11 +40,12 @@ export default function DocsSetupPage() {
       <h1 className="type-title mt-3">Connect a computer.</h1>
       <p className="page-intro mt-4">
         Run setup once on each machine where you code. Use collector 0.6.0 or later.
-        New scores need matching T3 Code runtime evidence or a provider report.
+        New scores need matching runtime evidence from T3 Code, Claude Code or Codex, or a provider report.
       </p>
       <p className="mt-3 text-sm text-muted">
         Supported T3 Code agents include Codex, Claude and{" "}
         <a className="inline-link" href="#antigravity">Antigravity (agy)</a>.
+        Outside T3 Code, <a className="inline-link" href="#live">turn on live usage</a> for Claude Code and Codex.
         {" "}<Link href="/docs/verification" className="inline-link">Check what counts</Link>
       </p>
       <div className="mt-5 flex flex-wrap gap-x-6 gap-y-2 text-sm text-primary-text">
@@ -172,6 +185,35 @@ export default function DocsSetupPage() {
             settings
           </Link>{" "}
           and set its devices to the same machine.
+        </p>
+      </section>
+
+      <div className="signal-rail my-10" aria-hidden />
+
+      <section id="live" className="scroll-mt-20">
+        <h2 className="type-heading">Score Claude Code and Codex</h2>
+        <p className="mt-3 text-[0.95rem] text-muted">
+          T3 Code turns count on their own. To count Claude Code and Codex used directly, let them report each
+          response to the daemon. Add this to <span className="type-data">~/.claude/settings.json</span>:
+        </p>
+        <pre className="type-data mt-4 max-w-[38rem] overflow-x-auto rounded-(--radius-panel) border border-border bg-surface-sunken p-4 text-[0.88rem] text-foreground">
+          {claudeLiveConfig}
+        </pre>
+        <p className="mt-5 text-[0.95rem] text-muted">
+          And this to <span className="type-data">~/.codex/config.toml</span>:
+        </p>
+        <pre className="type-data mt-4 max-w-[38rem] overflow-x-auto rounded-(--radius-panel) border border-border bg-surface-sunken p-4 text-[0.88rem] text-foreground">
+          {codexLiveConfig}
+        </pre>
+        <p className="mt-5 text-[0.95rem] text-muted">
+          Restart the agents, then check that <span className="type-data">tokenburnmarket status</span> says the
+          daemon is listening. If you already send these logs to a collector of your own, these lines replace
+          that endpoint. Remove them if you stop using the daemon: the telemetry includes your account email,
+          and another program on this computer could take over the port.
+        </p>
+        <p className="mt-3 text-[0.95rem] text-muted">
+          The daemon keeps the time and a hash of each response, nothing else. Earlier work has no live record
+          and does not score.
         </p>
       </section>
 

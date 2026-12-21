@@ -299,7 +299,13 @@ async function syncLocked(options: SyncOptions): Promise<number> {
     : await (options.collectUsage ?? readMachineUsage)(sourceOptions);
   options.signal?.throwIfAborted();
   const observations = (options.readTurns ?? readT3Turns)({ ...sourceOptions, now, antigravity });
-  const live = readLiveTurns(dirname(configPath), calls);
+  const live = readLiveTurns(dirname(configPath), calls, now);
+  for (const [provider, name] of [["claude", "Claude Code"], ["codex", "Codex"]] as const) {
+    const observed = [...observations.keys(), ...live.keys()].some((key) => key.split(" ")[1] === provider);
+    if (!observed && calls.some((call) => call.provider === provider)) {
+      log(`No ${name} usage was recorded live, so none of it can score. Run tokenburnmarket status, and see "Score Claude Code and Codex" in the README.`);
+    }
+  }
   options.signal?.throwIfAborted();
   // A row the server would refuse is left out with a note, so one bad estimate
   // cannot hold back every other day.

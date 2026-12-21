@@ -1,4 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { Agent, createServer, request } from "node:http";
+import type { AddressInfo } from "node:net";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -75,6 +78,32 @@ else if (process.argv[2] === "list") {
 
 afterEach(() => {
   for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("live usage in the daemon", () => {
+  it("listens while it runs and lets go of open connections when it stops", async () => {
+    const probe = createServer().listen(0, "127.0.0.1");
+    await once(probe, "listening");
+    const { port } = probe.address() as AddressInfo;
+    probe.close();
+    await once(probe, "close");
+
+    const agent = new Agent({ keepAlive: true });
+    const get = () => new Promise<number | undefined>((resolve, reject) => {
+      request({ host: "127.0.0.1", port, agent }, (response) => {
+        response.resume().on("end", () => resolve(response.statusCode));
+      }).on("error", reject).end();
+    });
+    let status: number | undefined;
+    const code = await daemon({
+      configDir: workDir(), log: () => {}, maxRuns: 1, livePort: port, untilNextSlot: () => 0,
+      runSync: async () => { status = await get(); return 0; },
+      afterSync: async () => true,
+    });
+    expect([code, status]).toEqual([0, 200]);
+    await expect(get()).rejects.toThrow();
+    agent.destroy();
+  });
 });
 
 describe("acquireLock", () => {

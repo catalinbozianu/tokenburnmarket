@@ -35,8 +35,9 @@ export default function DocsVerificationPage() {
           <dt className="flex items-center gap-2 font-semibold"><Glyph name="computer" className="text-primary" />Claude Code and Codex, live</dt>
           <dd className="mt-2 text-muted">
             Outside T3 Code, both agents can report each response to the daemon while they work.
-            A response counts when its session and exact token counts also appear in the local transcript.
-            Work done before you turn this on, or while the daemon is off, has no live record and does not score.
+            A response counts when the local transcript has it at the same time, with the same model and token counts.
+            Each report counts once. Work done before you turn this on, or while the daemon is off, has no live record and does not score.{" "}
+            <Link href="/docs/setup#live" className="inline-link">Turn it on</Link>
           </dd>
         </div>
         <div className="py-5">
