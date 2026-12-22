@@ -18,7 +18,7 @@ function refuse(code: string, message: string): Decision {
 }
 
 const required = refuse("evidence_required",
-  "Scoring needs matched runtime usage from T3 Code, Claude Code or Codex, or a server-confirmed provider report. File totals alone do not count.");
+  "Scoring needs matched runtime usage from T3 Code, Claude Code, Codex, Grok CLI or Antigravity, or a server-confirmed provider report. File totals alone do not count.");
 
 const counters = ["inputTokens", "cachedInputTokens", "cacheWriteTokens", "outputTokens", "reasoningTokens"] as const;
 
@@ -33,6 +33,7 @@ function supportedModel(row: SyncDay) {
     case "claude": return /^claude-[a-z0-9.-]+$/.test(row.model);
     case "codex": return /^(gpt-|o[134](?:-|$))[a-z0-9.-]*$/.test(row.model);
     case "antigravity": return /^gemini-[a-z0-9.-]+$/.test(row.model);
+    case "grok": return /^grok-4\.[567](?:-build(?:-fast)?)?$/.test(row.model);
     default: return false;
   }
 }
@@ -86,7 +87,9 @@ function runtime(row: SyncDay, now: Date, repeated: Set<string>): Decision {
   }
   const input = measured.inputTokens + measured.cachedInputTokens + measured.cacheWriteTokens;
   // A receipt represents one inference. Allow headroom above long-context models.
-  if (input > receipts.length * 4_000_000 ||
+  // A Grok receipt is a whole turn, which rereads its context on every response.
+  const maxInputPerReceipt = row.provider === "grok" ? 1_000_000_000 : 4_000_000;
+  if (input > receipts.length * maxInputPerReceipt ||
       checkPlausibility(usageDayInputFromSyncDay({ ...row, costUsd: 0 }), { now }).trustLevel !== "verified") {
     return refuse("incoherent_history", "The message count cannot support these usage totals.");
   }
