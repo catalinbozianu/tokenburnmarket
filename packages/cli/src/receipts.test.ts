@@ -34,6 +34,24 @@ function withTranscript(path: string, entries: unknown[], check: (root: string) 
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
+/** One read of a transcript is a megabyte, so these lines and characters straddle several. */
+describe("long transcripts", () => {
+  it("reads lines longer than one read and characters cut by its edge", () => {
+    const call = (n: number, padding: string) => ({
+      type: "assistant", timestamp: "2026-12-20T10:00:00.000Z", requestId: `req_é${n}`, padding,
+      message: { id: `msg_é${n}`, model: "claude-opus-5-6", usage: { input_tokens: 1, output_tokens: 1 } },
+    });
+    // Two bytes per character: an odd offset puts a chunk edge inside one.
+    const entries = [call(1, "é".repeat(1_300_000)), call(2, "x"), call(3, `x${"é".repeat(600_000)}`), call(4, "")];
+    withTranscript("projects/p/s.jsonl", entries, (root) => {
+      const ids: string[] = [];
+      const streams = readClaudeStreams([root], undefined, (found) => ids.push(found.id));
+      expect(ids).toEqual(["req_é1", "req_é2", "req_é3", "req_é4"]);
+      expect(streams.get(receiptKey("2026-12-20", "claude", "claude-opus-5-6"))?.size).toBe(4);
+    });
+  });
+});
+
 const CLAUDE = {
   msg1: "22511b756fcc4c4c9e8a940dad27db8bd505a03e4aa58754469e92beb599e787",
   msg2: "89151084df47674ed85397d5d87f5f69b126ec814ff1426b9a9d8e6fbdd00606",
