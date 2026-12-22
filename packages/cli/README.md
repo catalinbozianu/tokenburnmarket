@@ -5,13 +5,15 @@ your coding agents burned, and trade the markets from inside the agent you are
 already talking to.
 
 New scoring requires **0.6.0 or later**. The server counts completed T3 Code
-usage that matches local history, or a matching report it fetches for a
-dedicated organization API key. A transcript or a signed total alone is
-insufficient. Earlier scores stay in place.
+turns and live Claude Code or Codex responses that match local history, or a
+matching report it fetches for a dedicated organization API key. A transcript or
+a signed total alone is insufficient. Earlier scores stay in place.
 
 Uploads contain UTC dates, agent and model names, token totals, local cost
-estimates, per-turn counters and hashed identifiers. Prompts, raw session
-IDs, credentials and file paths stay local.
+estimates, per-turn counters and hashed identifiers. For Claude Code and Codex
+used outside T3 Code the counters are per API response, which shows a finer
+pattern of your day than T3 turns do. Prompts, raw session IDs, credentials and
+file paths stay local.
 
 ## Connect
 
@@ -57,6 +59,64 @@ therefore move every six hours; run `sync` to count today now.
 The daemon is a foreground loop, one per machine, held by a lock file. The dry
 run previews the service definition and changes nothing. It refuses to persist
 an executable from a temporary npx cache.
+
+## Score Claude Code and Codex
+
+T3 Code turns count on their own. To count Claude Code and Codex used directly,
+let them report each response to the daemon. Add this to `~/.claude/settings.json`:
+
+```json
+{
+  "env": {
+    "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+    "OTEL_LOGS_EXPORTER": "otlp",
+    "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL": "http/json",
+    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://127.0.0.1:47318/v1/logs",
+    "OTEL_METRICS_INCLUDE_SESSION_ID": "false",
+    "OTEL_METRICS_INCLUDE_ACCOUNT_UUID": "false"
+  }
+}
+```
+
+And this to `~/.codex/config.toml`:
+
+```toml
+[otel]
+log_sse_deltas = false
+tool_result = { max_bytes = 0 }
+exporter = { otlp-http = { endpoint = "http://127.0.0.1:47318/v1/logs", protocol = "json" } }
+```
+
+Restart the agents and check `tokenburnmarket status`: "Live usage" says whether
+the daemon is listening and when it last recorded a response. If you already
+send telemetry to a collector of your own, these lines replace the logs endpoint
+and drop the session and account ids from Claude Code's metrics too.
+
+A sync sends a response only if the local
+transcript has it at the same time, with the same model and token counts. Each
+report counts for one response. Work done before you turn this on, or while the
+daemon is off, has no live record and does not score. Neither does Claude Code
+behind a proxy (`ANTHROPIC_BASE_URL`) that drops the `request-id` header, because
+its events cannot be matched.
+
+What happens to the telemetry:
+
+- It goes to `127.0.0.1`, your own computer, and nowhere else.
+- The daemon keeps the time and one hash per response, and drops everything else.
+  The hash covers the request or thread id, the model and the token counts.
+- Your account email is in the events of both agents, and neither has a setting to
+  leave it out. The daemon never stores, logs or uploads it.
+- The lines above turn off what can be turned off: the session and account ids in
+  Claude Code, and tool output in Codex. Prompt text is off by default in both.
+- The daemon also receives and drops the rest of what they send. Claude Code: the
+  organization id, a random user id, your plan, and plugin, hook, tool and some MCP
+  server names. Codex: the account id, the computer's name, the list of MCP
+  servers, and tool names with their arguments, such as the commands it runs.
+
+One risk is left. While the daemon is not running, another program could listen on
+port 47318 and receive the events. It would have to be running on your computer
+already, and a program running as you can read `~/.claude` and `~/.codex` anyway.
+If you stop using the daemon, remove the lines.
 
 ## Add MCP (optional)
 
@@ -114,6 +174,10 @@ Antigravity responses must also agree with the completed turn in the same
 native thread. Usage outside the matched portion earns no score. Missing
 runtime records may mean the tool is unsupported, the local profile was
 unavailable, or no eligible turn has completed yet.
+
+Claude Code and Codex responses reported to the daemon are matched one to one with
+their transcript. If T3 Code covers the same day and model, the fuller source
+counts and the two are never added.
 
 Both local sources can be edited. A runtime score means they agreed. Only a
 provider score has independent confirmation. An operator can assign a dedicated

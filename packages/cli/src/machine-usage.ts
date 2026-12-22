@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { supplementAntigravity, type AntigravityIndex } from "./antigravity.js";
 import { readCodexSessionModels, readUsageAggregates, type CcusageOptions, type UsageAggregate } from "./ccusage.js";
 import { readCursorUsage } from "./cursor.js";
+import type { TranscriptCall } from "./live-usage.js";
 import { readOpenCodeDetails, type OpenCodeReadResult } from "./opencode.js";
 import { readReceiptStreams, receiptKey, type ReceiptIndex } from "./receipts.js";
 import { usageEnvironment } from "./usage-environment.js";
@@ -14,6 +15,8 @@ export interface MachineUsage {
 }
 
 export interface MachineUsageOptions extends CcusageOptions {
+  /** Called for each Claude Code and Codex response, to match against live usage. */
+  onCall?: (call: TranscriptCall) => void;
   readBase?: typeof readUsageAggregates;
   readCodexSessionModels?: typeof readCodexSessionModels;
   readCursor?: typeof readCursorUsage;
@@ -32,7 +35,9 @@ export async function readMachineUsage(options: MachineUsageOptions = {}): Promi
     ? await (options.readCodexSessionModels ?? readCodexSessionModels)(sourceOptions)
     : new Map<string, string[]>();
   signal.throwIfAborted();
-  const receipts = (options.readReceipts ?? readReceiptStreams)(env, home, options.since, { codexSessionModels });
+  const receipts = (options.readReceipts ?? readReceiptStreams)(env, home, options.since, {
+    codexSessionModels, onCall: options.onCall,
+  });
   // The single warning below names the reader's incomplete sources.
   const details = base.some((row) => row.provider === "opencode")
     ? await (options.readOpenCode ?? readOpenCodeDetails)({ ...sourceOptions, warn: () => {} })

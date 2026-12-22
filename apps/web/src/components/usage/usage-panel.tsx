@@ -103,7 +103,7 @@ type SourceTotal = { source: "provider" | "runtime" | "legacy"; tokens: number; 
 
 const sourceNames = {
   provider: "Provider report",
-  runtime: "T3 runtime",
+  runtime: "Runtime",
   legacy: "Earlier history",
 };
 
@@ -125,7 +125,7 @@ function MeasurementSources({ summary }: { summary: UsageSummary & { byMeasureme
           </div>
         ))}
       </dl>
-      <p className="mt-3 text-xs text-subtle">Only provider reports confirm usage independently. T3 turn counters and older receipts come from local files.</p>
+      <p className="mt-3 text-xs text-subtle">Only provider reports confirm usage independently. Runtime counters and older receipts come from local files.</p>
     </section>
   );
 }

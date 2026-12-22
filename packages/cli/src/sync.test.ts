@@ -1,11 +1,12 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { verifySyncBody } from "@tokenburnmarket/core";
+import { dirname, join } from "node:path";
+import { MAX_RUNTIME_TURNS, verifySyncBody } from "@tokenburnmarket/core";
 import { generateDeviceKeyPair } from "@tokenburnmarket/core/signing";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { UsageAggregate } from "./ccusage";
 import { writeConfig, type DeviceConfig } from "./config";
+import { liveFingerprints, saveFingerprints } from "./live-usage";
 import { msUntilScheduledSync, pageDays, sync } from "./sync";
 
 const NOW = new Date("2026-08-22T18:00:00.000Z");
@@ -474,6 +475,82 @@ describe("runtime sync", () => {
     expect(lines.join("\n")).toContain("runtime");
     expect(lines.at(-1)).toContain("$0.53");
     expect(lines.join("\n")).not.toContain("$1.25");
+  });
+
+  it("uploads responses recorded live when T3 Code saw less of the day", async () => {
+    const { path } = freshConfig();
+    const attributes = Object.entries({ "event.name": "api_request", request_id: "req_1",
+      model: "claude-sonnet-5", "event.timestamp": "2026-08-22T10:00:00.010Z", input_tokens: "1000", output_tokens: "200" })
+      .map(([name, stringValue]) => ({ key: name, value: { stringValue } }));
+    saveFingerprints(dirname(path), liveFingerprints({ resourceLogs: [{ scopeLogs: [{ logRecords: [{ attributes }] }] }] }), NOW);
+    let turns: unknown;
+    await sync({
+      configPath: path, now: () => NOW, env: ENV, home: tmpdir(), log: () => {},
+      collectUsage: async (options) => {
+        options?.onCall?.({ provider: "claude", day: "2026-08-22", at: Date.parse("2026-08-22T10:00:00.000Z"),
+          model: "claude-sonnet-5", nativeModel: "claude-sonnet-5", source: "req_1", id: "req_1",
+          counters: { inputTokens: 1000, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 200, reasoningTokens: 0 } });
+        return { aggregates: ONE_DAY, receipts: new Map([[key, new Set(["a".repeat(64)])]]) };
+      },
+      readTurns: () => new Map([[key, [turn]]]),
+      fetch: async (_url, init) => {
+        turns = JSON.parse(String(init?.body)).payload.days[0].turns;
+        return Response.json({ days: [], nextWatermark: null });
+      },
+    });
+    expect(turns).toEqual([{ hash: expect.stringMatching(/^[0-9a-f]{64}$/), inputTokens: 1000, cachedInputTokens: 0,
+      cacheWriteTokens: 0, outputTokens: 200, reasoningTokens: 0 }]);
+  });
+
+  it("keeps the largest records when a day has more than one upload can carry", async () => {
+    const small = Array.from({ length: MAX_RUNTIME_TURNS }, (_, i) =>
+      ({ ...turn, hash: i.toString(16).padStart(64, "0"), inputTokens: 1, outputTokens: 1 }));
+    const large = { ...turn, hash: "f".repeat(64) };
+    let turns: { hash: string }[] = [];
+    await sync({
+      configPath: freshConfig().path, now: () => NOW, env: ENV, home: tmpdir(), log: () => {},
+      collectUsage: async () => ({ aggregates: ONE_DAY, receipts: new Map([[key, new Set(["a".repeat(64)])]]) }),
+      readTurns: () => new Map([[key, [...small, large]]]),
+      fetch: async (_url, init) => {
+        turns = JSON.parse(String(init?.body)).payload.days[0].turns;
+        return Response.json({ days: [], nextWatermark: null });
+      },
+    });
+    expect(turns).toHaveLength(MAX_RUNTIME_TURNS);
+    expect(turns.some(({ hash }) => hash === large.hash)).toBe(true);
+  });
+
+  it("says so for Claude Code behind a proxy, which drops the request id", async () => {
+    const root = mkdtempSync(join(tmpdir(), "tbm-proxied-"));
+    mkdirSync(join(root, "projects/p"), { recursive: true });
+    writeFileSync(join(root, "projects/p/a.jsonl"), JSON.stringify({ type: "assistant", requestId: null,
+      timestamp: "2026-08-22T10:00:00.000Z",
+      message: { id: "msg_1", model: "claude-sonnet-5", usage: { input_tokens: 1000, output_tokens: 200 } } }));
+    const lines: string[] = [];
+    await sync({
+      configPath: freshConfig().path, now: () => NOW, env: { ...ENV, CLAUDE_CONFIG_DIR: root }, home: root, dryRun: true,
+      readUsage: async () => ONE_DAY, readTurns: () => new Map(), log: (line) => lines.push(line),
+    });
+    expect(lines.join("\n")).toContain("No Claude Code usage was recorded live");
+  });
+
+  it("says so when an agent was used but nothing was recorded live", async () => {
+    const run = async (observations: Map<string, (typeof turn)[]>) => {
+      const lines: string[] = [];
+      await sync({
+        configPath: freshConfig().path, now: () => NOW, env: ENV, home: tmpdir(), dryRun: true, log: (line) => lines.push(line),
+        collectUsage: async (options) => {
+          options?.onCall?.({ provider: "claude", day: "2026-08-22", at: NOW.getTime(), model: "claude-sonnet-5",
+            nativeModel: "claude-sonnet-5", source: "req_1", id: "req_1", counters: turn });
+          return { aggregates: ONE_DAY, receipts: new Map() };
+        },
+        readTurns: () => observations,
+      });
+      return lines.join("\n");
+    };
+    expect(await run(new Map())).toContain("No Claude Code usage was recorded live");
+    expect(await run(new Map())).not.toContain("No Codex usage");
+    expect(await run(new Map([[key, [turn]]]))).not.toContain("recorded live");
   });
 
   it("never totals a refused upload as spend, even if the old response omitted a price", async () => {

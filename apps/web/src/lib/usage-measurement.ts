@@ -18,7 +18,7 @@ function refuse(code: string, message: string): Decision {
 }
 
 const required = refuse("evidence_required",
-  "Scoring needs matched T3 Code runtime usage or a server-confirmed provider report. File totals alone do not count.");
+  "Scoring needs matched runtime usage from T3 Code, Claude Code or Codex, or a server-confirmed provider report. File totals alone do not count.");
 
 const counters = ["inputTokens", "cachedInputTokens", "cacheWriteTokens", "outputTokens", "reasoningTokens"] as const;
 

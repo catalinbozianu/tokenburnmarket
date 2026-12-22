@@ -5,6 +5,7 @@
   No prompts, raw session IDs, file names or project paths.
 */
 import { homedir } from "node:os";
+import { dirname } from "node:path";
 import {
   checkPlausibility,
   createSignedSync,
@@ -24,6 +25,7 @@ import type { SyncDay, SyncPayload, SyncTrigger, TrustLevel } from "@tokenburnma
 import { readUsageAggregates } from "./ccusage.js";
 import { buildSyncDays, windowStart } from "./collect.js";
 import { currentConfigPath, readConfig, writeConfig } from "./config.js";
+import { fullerTurns, largestFirst, readLiveTurns, type TranscriptCall } from "./live-usage.js";
 import { readReceiptStreams, receiptKey } from "./receipts.js";
 import { acquireSyncLock } from "./sync-lock.js";
 import { usageEnvironment } from "./usage-environment.js";
@@ -287,28 +289,38 @@ async function syncLocked(options: SyncOptions): Promise<number> {
   if (options.all || (requested && requested < cutoff)) {
     log(`Only usage since ${cutoff} UTC is eligible for new scoring. Earlier history is preserved.`);
   }
-  const sourceOptions = { since: start, env, home, signal: options.signal, warn: log };
+  const calls: TranscriptCall[] = [];
+  const onCall = (call: TranscriptCall) => void calls.push(call);
+  const sourceOptions = { since: start, env, home, signal: options.signal, warn: log, onCall };
   const collected = options.readUsage ? await options.readUsage(sourceOptions) : null;
   options.signal?.throwIfAborted();
   const { aggregates, receipts, antigravity }: MachineUsage = collected !== null
-    ? { aggregates: collected, receipts: readReceiptStreams(env, home, start) }
+    ? { aggregates: collected, receipts: readReceiptStreams(env, home, start, { onCall }) }
     : await (options.collectUsage ?? readMachineUsage)(sourceOptions);
   options.signal?.throwIfAborted();
   const observations = (options.readTurns ?? readT3Turns)({ ...sourceOptions, now, antigravity });
+  const live = readLiveTurns(dirname(configPath), calls, now);
+  for (const [provider, name] of [["claude", "Claude Code"], ["codex", "Codex"]] as const) {
+    const observed = [...observations.keys(), ...live.keys()].some((key) => key.split(" ")[1] === provider);
+    if (!observed && calls.some((call) => call.provider === provider)) {
+      log(`No ${name} usage was recorded live, so none of it can score. Run tokenburnmarket status, and see "Score Claude Code and Codex" in the README.`);
+    }
+  }
   options.signal?.throwIfAborted();
   // A row the server would refuse is left out with a note, so one bad estimate
   // cannot hold back every other day.
   const days: SyncDay[] = [];
   const skipped: string[] = [];
   for (const day of buildSyncDays(aggregates, receipts, { now, start })) {
-    const turns = observations.get(receiptKey(day.day, day.provider, day.model));
+    const key = receiptKey(day.day, day.provider, day.model);
+    const turns = fullerTurns(observations.get(key), live.get(key));
     if (turns?.length && day.receipts.length && !day.onlyIfMissing) {
       // Preserve whole turns, even on a day near the per-request byte limit.
       // Keep every transcript receipt: a partial stream would change dedupe.
       const budget = MAX_PAYLOAD_BYTES - Buffer.byteLength(JSON.stringify(day)) - 512;
       let used = 0;
       const fitting = [];
-      for (const turn of turns) {
+      for (const turn of largestFirst(turns)) {
         used += Buffer.byteLength(JSON.stringify(turn)) + 1;
         if (used > budget || fitting.length === MAX_RUNTIME_TURNS) break;
         fitting.push(turn);
