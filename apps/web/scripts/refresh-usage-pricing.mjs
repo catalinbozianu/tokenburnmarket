@@ -4,8 +4,8 @@
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 
-const revision = "4245250aea426c9f27b39a3f75bb611a036eeb1d";
-const sha256 = "5c57274b8b388e6c5e94a22fd1b608b52363c5faebf915a6a7c05f09ce057d56";
+const revision = "d72be3331a65d61fbbc286a91ffda9a44a1deb56";
+const sha256 = "c16554ad3b03eee19b5e1e568947db30a28d8863d4a78c80c26e81e683e97a08";
 const source = `https://raw.githubusercontent.com/BerriAI/litellm/${revision}/model_prices_and_context_window.json`;
 
 async function download() {

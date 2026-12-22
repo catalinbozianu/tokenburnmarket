@@ -14,7 +14,7 @@ const sample = {
 
 describe("server usage pricing", () => {
   it("pins one auditable snapshot and a policy revision", () => {
-    expect(PRICE_VERSION).toBe("litellm-4245250aea42-v1");
+    expect(PRICE_VERSION).toBe("litellm-d72be3331a65-v1");
     expect(snapshot.source).toContain(`/${snapshot.revision}/`);
     for (const [model, prices] of Object.entries(snapshot.usdPerMillion)) {
       expect(prices, model).toHaveLength(5);
@@ -87,6 +87,8 @@ describe("server usage pricing", () => {
     ["antigravity", "gemini-3.8-flash-high", 0.75],
     ["antigravity", "gemini-4-hydrogen-tiered-xhigh", 1.5],
     ["gemini", "gemini-3.6-flash@default", 0.75],
+    ["claude", "claude-opus-5-6", 4],
+    ["claude", "claude-sonnet-5-6", 2],
     ["gemini", "gemini-4-helium", 1.5],
     ["grok", "grok-4.7-build-fast", 2],
     ["droid", "glm-5-1", 1.4],
