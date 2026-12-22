@@ -16,7 +16,7 @@
   the whole point: the server can then tell one day of work from two.
 */
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import * as zlib from "node:zlib";
 import { codexCounters, liveCounters, type TranscriptCall } from "./live-usage.js";
@@ -122,13 +122,45 @@ function transcriptFiles(dir: string, sinceDay?: string): string[] {
 const zstdDecompressSync = (zlib as { zstdDecompressSync?: (buffer: Buffer) => Buffer })
   .zstdDecompressSync;
 
-function readLines(path: string): string[] {
+const CHUNK_BYTES = 1024 * 1024;
+
+/**
+ * The lines of a transcript, read a chunk at a time.
+ *
+ * One session can be hundreds of megabytes, and a Sync reads hundreds of them.
+ * Whole files made it peak at gigabytes, and a file over V8's string limit
+ * (about 512 MB) could not be read at all.
+ */
+function* readLines(path: string): Generator<string> {
+  let file: number | undefined;
   try {
-    if (!path.endsWith(".zst")) return readFileSync(path, "utf8").split("\n");
-    if (!zstdDecompressSync) return [];
-    return zstdDecompressSync(readFileSync(path)).toString("utf8").split("\n");
+    if (path.endsWith(".zst")) {
+      if (zstdDecompressSync) yield* zstdDecompressSync(readFileSync(path)).toString("utf8").split("\n");
+      return;
+    }
+    file = openSync(path, "r");
+    const chunk = Buffer.allocUnsafe(CHUNK_BYTES);
+    // Split on the newline byte, so a character cut by a chunk edge stays whole.
+    let pending: Buffer[] = [];
+    let size: number;
+    while ((size = readSync(file, chunk, 0, CHUNK_BYTES, null)) > 0) {
+      const read = chunk.subarray(0, size);
+      let start = 0;
+      let end: number;
+      while ((end = read.indexOf(10, start)) !== -1) {
+        const tail = read.subarray(start, end);
+        yield pending.length ? Buffer.concat([...pending, tail]).toString("utf8") : tail.toString("utf8");
+        pending = [];
+        start = end + 1;
+      }
+      // The chunk is reused, so what is left over needs its own copy.
+      if (start < size) pending.push(Buffer.from(read.subarray(start)));
+    }
+    if (pending.length) yield Buffer.concat(pending).toString("utf8");
   } catch {
-    return [];
+    // Unreadable, or gone since it was listed: its lines are left out.
+  } finally {
+    if (file !== undefined) closeSync(file);
   }
 }
 
